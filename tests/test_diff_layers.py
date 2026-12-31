@@ -5,6 +5,7 @@ from pathlib import Path
 from contextlib import redirect_stdout
 
 from expedantic import ConfigBase
+from expedantic.printers.diff import create_diff_tree
 from expedantic.utils import compose_layers, update_recursively
 
 
@@ -31,6 +32,35 @@ class TestLayerComposition(unittest.TestCase):
         d = {"nested": {"x": 1}}
         update_recursively(d, {"nested": {"y": 2}})
         self.assertEqual(d, {"nested": {"x": 1, "y": 2}})
+
+
+class TestDiffKeys(unittest.TestCase):
+    def test_mixed_cli_keys(self):
+        class Options(ConfigBase):
+            data: dict[int | str, str]
+
+        with redirect_stdout(io.StringIO()) as buf:
+            cfg = Options.parse_args(
+                args=["--data", "{1: one, '1': text}"], print_config=False
+            )
+        self.assertEqual(cfg.data, {1: "one", "1": "text"})
+        self.assertIn("1: 'one'", buf.getvalue())
+        self.assertIn("'1': 'text'", buf.getvalue())
+
+    def test_added_and_removed_mappings(self):
+        group = {"items": [{10: "ten", "a": "other", 2: "two"}]}
+        for old, new in ((group, {}), ({}, group)):
+            tree = create_diff_tree(old, new)
+            entries = tree.children[0].children[0].children
+            self.assertEqual(
+                [entry.label.plain for entry in entries],
+                ["2: 'two'", "10: 'ten'", "'a': 'other'"],
+            )
+
+    def test_comparable_keys_keep_their_order(self):
+        for keys, expected in (([10, 2], ["2", "10"]), (["2", "10"], ["10", "2"])):
+            tree = create_diff_tree(dict.fromkeys(keys, 0), dict.fromkeys(keys, 1))
+            self.assertEqual([node.label.plain for node in tree.children], expected)
 
 
 class TestLayeredParse(unittest.TestCase):
