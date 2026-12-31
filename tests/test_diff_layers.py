@@ -28,6 +28,14 @@ class TestLayerComposition(unittest.TestCase):
         self.assertEqual(base, {"a": 1, "nested": {"x": 1, "y": 2}})
         self.assertEqual(layer, {"nested": {"y": 20}, "b": 3})
 
+    def test_dict_and_scalar_replace_each_other(self):
+        base = {"nested": {"x": 1, "y": {"old": 2}, "keep": 3}}
+        layer = {"nested": {"x": {"new": 4}, "y": 5}}
+        self.assertEqual(
+            compose_layers(base, layer),
+            {"nested": {"x": {"new": 4}, "y": 5, "keep": 3}},
+        )
+
     def test_update_recursively_in_place(self):
         d = {"nested": {"x": 1}}
         update_recursively(d, {"nested": {"y": 2}})
@@ -124,6 +132,30 @@ class TestLayeredParse(unittest.TestCase):
         out = compose_layers({"req": _NOT_PROVIDED, "n": {"x": _NOT_PROVIDED}}, {})
         self.assertIs(out["req"], _NOT_PROVIDED)
         self.assertIs(out["n"]["x"], _NOT_PROVIDED)
+
+    def test_empty_dict_replaces_required_field_sentinel(self):
+        from expedantic.utils import _NOT_PROVIDED
+
+        out = compose_layers({"req": _NOT_PROVIDED}, {"req": {}})
+        self.assertEqual(out, {"req": {}})
+
+    def test_required_dict_from_file_with_cli_override(self):
+        class Strict(ConfigBase):
+            options: dict[str, dict[str, int]]
+
+        path = self._yaml("options:\n  train: {steps: 10, batch: 4}\n")
+        self.addCleanup(path.unlink)
+        with redirect_stdout(io.StringIO()) as buf:
+            cfg = Strict.parse_args(
+                require_default_file=True,
+                args=[str(path), "--options", "{train: {steps: 20}}"],
+                print_config=False,
+            )
+        self.assertEqual(cfg.options, {"train": {"steps": 20, "batch": 4}})
+        file_diff, cli_diff = buf.getvalue().split("CLI overrides")
+        self.assertIn("steps: 10 (Assigned)", file_diff)
+        self.assertIn("Previous: 10", cli_diff)
+        self.assertIn("Current: 20", cli_diff)
 
     def test_required_field_missing_from_file_still_prints(self):
         class Strict(ConfigBase):
