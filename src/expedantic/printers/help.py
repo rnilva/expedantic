@@ -12,7 +12,7 @@ from rich.text import Text
 from rich.panel import Panel
 from rich.columns import Columns
 
-from .utils import format_type
+from .utils import format_type, one_line
 from .. import utils
 
 
@@ -96,7 +96,7 @@ def create_aligned_tree_and_table(
                 if field.is_required():
                     status = Text("Required", style="yellow bold")
                 elif field.default_factory is None:
-                    status = Text(f"{field.default}", style="yellow")
+                    status = Text(one_line(f"{field.default}"), style="yellow")
                 elif field.default_factory_takes_validated_data:
                     # computed from the other fields: there is no value to show yet
                     status = Text("<factory>", style="yellow")
@@ -106,21 +106,26 @@ def create_aligned_tree_and_table(
                     except Exception:
                         # it needs something that is not there when help is asked for
                         default = "<factory>"
-                    status = Text(f"{default}", style="yellow")
+                    status = Text(one_line(f"{default}"), style="yellow")
+
+            # A row is one line, as its line of the tree is. A description is given as
+            # argparse gives help: a line break or other white space as one space
+            description = " ".join((field.description or "").split())
 
             rows = [field_name, status, type_text]
             if has_desc:
-                rows.append(field.description)
+                rows.append(description)
 
             # Add row with field information
             table.add_row(*rows)
             # A cell that is wider than its column is cut short
-            cells = [type_text, Text(field.description or "")]
+            cells = [type_text, Text(description)]
             if any(
                 cell.cell_len > column.max_width
                 for cell, column in zip(cells, table.columns[2:])
             ):
-                row = [Text(f"--{key}", style="magenta"), *cells]
+                written = Text(field.description or "")
+                row = [Text(f"--{key}", style="magenta"), type_text, written]
                 for listed, cell in zip(whole.values(), row):
                     listed.append(cell)
         else:

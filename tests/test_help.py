@@ -80,6 +80,19 @@ class Tuned(ConfigBase):
     optimiser: Literal["adam", "adamw", "sgd", "rmsprop", "adagrad"] = "adam"
 
 
+class Wordy(ConfigBase):
+    # what one line of a table cannot hold: a line break, a tab and a line separator,
+    # in a description, in a default, in what a factory gives and in a Literal
+    seed: int = Field(0, description="Random seed")
+    mode: str = Field("fast", description="fast: skip checks\n    safe: run them all")
+    banner: str = "one\ntwo"
+    footer: str = Field(default_factory=lambda: "three\nfour")
+    header: str = "id\tname\tscore"
+    rule: str = "above\u2028below"
+    newline: Literal["\n", "\r\n"] = "\n"
+    epochs: int = Field(90, description="Passes over the data")
+
+
 class Guarded(ConfigBase):
     # a default that cannot be copied
     guard: object = threading.Lock()
@@ -179,6 +192,22 @@ class TestHelp(unittest.TestCase):
         self.assertIn(
             "[adam, adamw, sgd, rmsprop, adagrad]", row(extras, "--optimiser")
         )
+
+    def test_row_is_one_line_whatever_its_cells_hold(self):
+        details, extras = render(Wordy).split("Extras")
+        # every line of the tree is beside the row of its own field
+        for name in Wordy.model_fields:
+            self.assertIn(f"│{name} ", row(details, f"--{name}"))
+        # what is not a character of the line is shown as Python writes it
+        self.assertIn(" one\\ntwo ", row(details, "--banner"))
+        self.assertIn(" three\\nfour ", row(details, "--footer"))
+        self.assertIn(" id\\tname\\tscore ", row(details, "--header"))
+        self.assertIn(" above\\u2028below ", row(details, "--rule"))
+        self.assertIn(" \\n ", row(details, "--newline"))
+        self.assertIn(" [\\n, \\r\\n] ", row(details, "--newline"))
+        # a description is one line in the table, and as it is written in Extras
+        self.assertIn(" fast: skip checks safe: run t… ", row(details, "--mode"))
+        self.assertIn(" safe: run them all ", extras)
 
     def test_default_from_a_factory(self):
         text = render(Factories)
