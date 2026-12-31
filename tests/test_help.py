@@ -68,6 +68,12 @@ class Shared(ConfigBase):
     batch: int = 1
 
 
+class Hidden(ConfigBase):
+    # with `sep="_"`, the second name begins with the container's name and the separator
+    hidden: list[int] = [64]
+    hidden_act: str = "relu"
+
+
 class Guarded(ConfigBase):
     # a default that cannot be copied
     guard: object = threading.Lock()
@@ -144,6 +150,10 @@ class TestHelp(unittest.TestCase):
                 for name in (*containers, f"block{sep}layers"):
                     self.assertIn(f" --{name} ", text)
                     self.assertNotIn(f"--{name}{sep}", text)
+
+    def test_option_named_like_a_container_is_listed(self):
+        text = render(Hidden, sep="_")
+        self.assertIn(" relu ", row(text, "--hidden_act"))
 
     def test_container_items_still_describe_errors(self):
         # what the help leaves out is what an error inside a list item is looked up in

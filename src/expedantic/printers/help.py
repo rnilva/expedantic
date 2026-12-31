@@ -166,20 +166,25 @@ def print_help(
     console.print(f"\n[bold]Usage:[/bold] {sys.argv[0]} [OPTIONS]")
 
     # Get and print field tree
+    # The paths are first joined with a character that no field name holds: what lies
+    # below a field cannot be told from a path joined with `sep` when a name holds
+    # `sep` too (`hidden` and `hidden_act` with `sep="_"`).
     fields = utils.get_field_info(
-        model_class, sep=sep, underscore_to_hyphen=underscore_to_hyphen
+        model_class, sep="\0", underscore_to_hyphen=underscore_to_hyphen
     )
     # `get_field_info` also lists the fields of a model held in a container, which is
     # how an error at `layers.0.units` is described. They are not options: a container
     # is given as values (`--layers ...`). A union is not a container: it names what
     # the field itself can be.
     containers = tuple(
-        key + sep
+        key + "\0"
         for key, field in fields.items()
         if get_origin(field.annotation) not in (None, Union, UnionType)
     )
     fields = {
-        key: field for key, field in fields.items() if not key.startswith(containers)
+        key.replace("\0", sep): field
+        for key, field in fields.items()
+        if not key.startswith(containers)
     }
     tree, table = create_aligned_tree_and_table(
         model_class.__name__, fields, sep=sep, skip_parent_key=skip_parent_key
