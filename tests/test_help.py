@@ -12,6 +12,16 @@ class Required(ConfigBase):
     lr: float = Field(1e-3, description="Learning rate")
 
 
+class Nested(ConfigBase):
+    class Train(ConfigBase):
+        class Optim(ConfigBase):
+            lr: float = 1e-3
+
+        optim: Optim = Optim()
+
+    train: Train = Train()
+
+
 class Factories(ConfigBase):
     name: str = "run"
     tags: list[str] = Field(default_factory=list)
@@ -58,6 +68,21 @@ class TestHelp(unittest.TestCase):
                 self.assertEqual(lines(tree), ["Config", "group", "└── child"])
                 options = [str(cell) for cell in table.columns[0].cells]
                 self.assertEqual(options, ["", "--group.child"])
+
+    def test_custom_separator_at_every_level(self):
+        fields = utils.get_field_info(Nested, sep="/")
+        self.assertEqual(list(fields), ["train", "train/optim", "train/optim/lr"])
+
+        # each option is named with the separator and hangs below its parent
+        text = render(Nested, sep="/")
+        self.assertIn("│train ", row(text, "--train"))
+        self.assertIn("│└── optim ", row(text, "--train/optim"))
+        self.assertIn("│    └── lr ", row(text, "--train/optim/lr"))
+
+        # ...also when only the last part of each name is printed
+        text = render(Nested, sep="/", skip_parent_key=True)
+        self.assertIn("│└── optim ", row(text, " /optim"))
+        self.assertIn("│    └── lr ", row(text, "   /lr"))
 
     def test_default_from_a_factory(self):
         text = render(Factories)

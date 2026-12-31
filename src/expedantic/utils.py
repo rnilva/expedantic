@@ -197,6 +197,7 @@ def get_field_info(
             nested_fields = get_field_info(
                 field_type,
                 prefix=f"{full_path}{sep}",
+                sep=sep,
                 underscore_to_hyphen=underscore_to_hyphen,
             )
             result.update(nested_fields)

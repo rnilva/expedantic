@@ -33,7 +33,7 @@ def create_aligned_tree_and_table(
         current = root
 
         for i, part in enumerate(parts):
-            path = ".".join(parts[: i + 1])
+            path = sep.join(parts[: i + 1])
             if path not in field_map:
                 style = "yellow" if field.is_required() else "bright white"
                 if i == len(parts) - 1:  # Leaf node
@@ -68,7 +68,7 @@ def create_aligned_tree_and_table(
             if skip_parent_key:
                 keys = key.split(sep)
                 key_str = (
-                    "  " * (len(keys) - 1) + "." + keys[-1]
+                    "  " * (len(keys) - 1) + sep + keys[-1]
                     if len(keys) > 1
                     else "--" + key
                 )
@@ -156,7 +156,7 @@ def print_help(
         model_class, sep=sep, underscore_to_hyphen=underscore_to_hyphen
     )
     tree, table = create_aligned_tree_and_table(
-        model_class.__name__, fields, skip_parent_key=skip_parent_key
+        model_class.__name__, fields, sep=sep, skip_parent_key=skip_parent_key
     )
 
     # Create panels
