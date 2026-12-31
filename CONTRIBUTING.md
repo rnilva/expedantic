@@ -38,4 +38,4 @@ typing or on pydantic internals, run the suite once against the oldest supported
 - A test that fails before the change and passes after it.
 - If existing code will behave differently, say so in the description.
 - Keep the diff to the change: no reformatting or renaming of lines it does not need.
-- Commit subjects follow the history: `fix: ...`, `feat: ...`, `docs: ...`.
+- Commit subjects as in the recent history: `fix: ...`, `feat: ...`, `docs: ...`.
