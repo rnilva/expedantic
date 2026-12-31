@@ -106,6 +106,36 @@ class Linked(ConfigBase):
     )
 
 
+class Wide(ConfigBase):
+    # defaults that are longer than the table has room for: one wraps, one cannot
+    seed: int = 0
+    sizes: list[int] = [2048, 2048, 1024, 1024, 512, 512, 256, 256, 128, 128, 64, 64]
+    checkpoint: str = "/data/experiments/2026/resnet50-imagenet/checkpoints/latest.pt"
+    epochs: int = 90
+
+
+class Roomy(ConfigBase):
+    # 34 characters: there is room for them, unless descriptions take a column
+    sizes: list[int] = [2048, 2048, 1024, 1024, 512, 512]
+
+
+class Tight(ConfigBase):
+    sizes: list[int] = Field([2048, 2048, 1024, 1024, 512, 512], description="Widths")
+
+
+calls = []
+
+
+def numbered() -> str:
+    """A default too long for the table, and a new one each time it is asked for."""
+    calls.append(None)
+    return f"run number {len(calls)} of a factory that is asked only once"
+
+
+class Counted(ConfigBase):
+    run: str = Field(default_factory=numbered)
+
+
 class Guarded(ConfigBase):
     # a default that cannot be copied
     guard: object = threading.Lock()
@@ -239,6 +269,48 @@ class TestHelp(unittest.TestCase):
         extras = render(Linked, width=60).split("Extras")[1]
         address = "https://example.org/docs/reference/configuration/weights.html"
         self.assertIn(address, column(extras, "Description"))
+
+    def test_long_default_is_cut_in_the_table_and_whole_in_extras(self):
+        text = render(Wide, width=100)
+        # the tree is beside the table: rows as long as these put it above
+        top = next(line for line in text.splitlines() if line.startswith("╭"))
+        self.assertIn("Structure", top)
+        self.assertIn("Details", top)
+        details, extras = text.split("Extras")
+        self.assertIn(
+            " [2048, 2048, 1024, 1024, 512, 512, 256,… ", row(details, "--sizes")
+        )
+        self.assertIn(
+            " /data/experiments/2026/resnet50-imagene… ", row(details, "--checkpoint")
+        )
+        # Extras has room for them: it has no column for descriptions that are not there
+        self.assertIn(f" {Wide().sizes} ", row(extras, "--sizes"))
+        self.assertIn(f" {Wide().checkpoint} ", row(extras, "--checkpoint"))
+        self.assertNotIn("Description", extras)
+        # where it has no room for the path on one line either, the path is folded
+        extras = render(Wide, width=80).split("Extras")[1]
+        self.assertIn(Wide().checkpoint, column(extras, "Default"))
+
+    def test_room_for_a_default_depends_on_descriptions(self):
+        whole = " [2048, 2048, 1024, 1024, 512, 512] "
+        text = render(Roomy)
+        self.assertIn(whole, row(text, "--sizes"))
+        # no default was cut: Extras has no column for them
+        self.assertNotIn("Default", text.split("Extras")[1])
+
+        details, extras = render(Tight).split("Extras")
+        self.assertIn(" [2048, 2048, 1024, 1024, 512,… ", row(details, "--sizes"))
+        self.assertIn(whole, row(extras, "--sizes"))
+
+    def test_cut_default_and_whole_default_are_one_value(self):
+        calls.clear()
+        details, extras = render(Counted).split("Extras")
+        # the factory is asked once: what is cut and what is whole are one value
+        cut = " run number 1 of a factory that is asked… "
+        whole = " run number 1 of a factory that is asked only once "
+        self.assertIn(cut, row(details, "--run"))
+        self.assertIn(whole, row(extras, "--run"))
+        self.assertEqual(len(calls), 1)
 
     def test_default_from_a_factory(self):
         text = render(Factories)

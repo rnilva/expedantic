@@ -60,14 +60,16 @@ def create_aligned_tree_and_table(
     # Create table with proper spacing
     table = Table(show_header=True, box=None, padding=(0, 1), collapse_padding=True)
     table.add_column("Field", style="magenta")
-    table.add_column("Default", style="yellow", overflow="fold")
+    table.add_column(
+        "Default", style="yellow", max_width=30 if has_desc else 40, overflow="fold"
+    )
     table.add_column("Type", max_width=30 if has_desc else 60, no_wrap=True)
     if has_desc:
         table.add_column(
             "Description", style="white", max_width=30 if has_desc else 60, no_wrap=True
         )
-    # What the table has no room for is given whole in Extras: the cells of each column
-    whole: dict[str, list[Text]] = {"Field": [], "Type": [], "Description": []}
+    # What the table has no room for is given whole in Extras, in the table's columns
+    whole: dict[str, list[Text]] = {column.header: [] for column in table.columns}
 
     # Second pass: add aligned table rows
     for line in range(current_line):
@@ -91,7 +93,7 @@ def create_aligned_tree_and_table(
 
             # Format status
             if utils.is_base_model(field.annotation):
-                status = ""
+                status = Text("")
             else:
                 if field.is_required():
                     status = Text("Required", style="yellow bold")
@@ -112,26 +114,35 @@ def create_aligned_tree_and_table(
             # argparse gives help: a line break or other white space as one space
             description = " ".join((field.description or "").split())
 
-            rows = [field_name, status, type_text]
+            # A default that is wider than its column is cut here, where it stays one
+            # line: left to the column, it would be wrapped onto more
+            shown = status.copy()
+            shown.truncate(table.columns[1].max_width, overflow="ellipsis")
+
+            rows = [field_name, shown, type_text]
             if has_desc:
                 rows.append(description)
 
             # Add row with field information
             table.add_row(*rows)
             # A cell that is wider than its column is cut short
-            cells = [type_text, Text(description)]
+            cells = [status, type_text, Text(description)]
             if any(
                 cell.cell_len > column.max_width
-                for cell, column in zip(cells, table.columns[2:])
+                for cell, column in zip(cells, table.columns[1:])
             ):
                 written = Text(field.description or "")
-                row = [Text(f"--{key}", style="magenta"), type_text, written]
+                row = [Text(f"--{key}", style="magenta"), status, type_text, written]
                 for listed, cell in zip(whole.values(), row):
                     listed.append(cell)
         else:
             # Add empty row to maintain alignment
             rows = [None] * (4 if has_desc else 3)
             table.add_row(*rows)
+
+    # Extras has a column for the defaults only if the table cut one of them
+    if all(cell.cell_len <= table.columns[1].max_width for cell in whole["Default"]):
+        del whole["Default"]
 
     return Group(Text(title, style="bold"), *root.children), table, whole
 
