@@ -9,7 +9,7 @@ from expedantic.printers.help import create_aligned_tree_and_table, print_help
 
 class Required(ConfigBase):
     seed: int
-    lr: float = 1e-3
+    lr: float = Field(1e-3, description="Learning rate")
 
 
 class Factories(ConfigBase):
@@ -26,6 +26,13 @@ def render(model, **kwargs) -> str:
     return console.file.getvalue()
 
 
+def lines(renderable) -> list[str]:
+    """What `renderable` prints, line by line."""
+    console = Console(file=io.StringIO(), width=200)
+    console.print(renderable)
+    return console.file.getvalue().splitlines()
+
+
 def row(text: str, option: str) -> str:
     """The line of the help that describes `option`."""
     return next(line for line in text.splitlines() if f" {option} " in line)
@@ -39,6 +46,18 @@ class TestHelp(unittest.TestCase):
         style = {cell.plain: cell.style for cell in table.columns[0].cells}
         self.assertEqual(style["--seed"], "bold magenta")
         self.assertEqual(style["--lr"], "magenta")
+
+    def test_tree_line_without_a_field(self):
+        # Only the child is listed: its parent is a line of the tree all the same,
+        # and the table has a blank row beside it, with or without descriptions.
+        for name in ("seed", "lr"):
+            with self.subTest(field=name):
+                tree, table = create_aligned_tree_and_table(
+                    "Config", {"group.child": Required.model_fields[name]}
+                )
+                self.assertEqual(lines(tree), ["Config", "group", "└── child"])
+                options = [str(cell) for cell in table.columns[0].cells]
+                self.assertEqual(options, ["", "--group.child"])
 
     def test_default_from_a_factory(self):
         text = render(Factories)

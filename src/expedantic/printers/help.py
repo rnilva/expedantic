@@ -41,7 +41,6 @@ def create_aligned_tree_and_table(
                     line_to_field[current_line] = (key, field)
                 else:
                     label = Text(part, style=style)
-                    current_line += 1  # Add empty line for guide lines
 
                 node = current.add(label)
                 field_map[path] = node
@@ -101,7 +100,7 @@ def create_aligned_tree_and_table(
             table.add_row(*rows)
         else:
             # Add empty row to maintain alignment
-            rows = [None] * 4 if has_desc else 3
+            rows = [None] * (4 if has_desc else 3)
             table.add_row(*rows)
 
     return Group(Text(title, style="bold"), *root.children), table
