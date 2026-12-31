@@ -1,6 +1,8 @@
 import inspect
 import sys
 from pathlib import Path
+from types import UnionType
+from typing import Union, get_origin
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from rich.console import Console, Group
@@ -21,6 +23,7 @@ def create_aligned_tree_and_table(
     # Create tree
     root = Tree("")
     field_map = {}  # Map of paths to tree nodes
+    path_line: dict[str, int] = {}  # The line each path is drawn on
 
     # First pass: create tree structure and track line numbers
     line_to_field: dict[int, tuple[str, FieldInfo]] = (
@@ -33,7 +36,7 @@ def create_aligned_tree_and_table(
         current = root
 
         for i, part in enumerate(parts):
-            path = ".".join(parts[: i + 1])
+            path = sep.join(parts[: i + 1])
             if path not in field_map:
                 style = "yellow" if field.is_required() else "bright white"
                 if i == len(parts) - 1:  # Leaf node
@@ -41,11 +44,15 @@ def create_aligned_tree_and_table(
                     line_to_field[current_line] = (key, field)
                 else:
                     label = Text(part, style=style)
-                    current_line += 1  # Add empty line for guide lines
 
                 node = current.add(label)
                 field_map[path] = node
+                path_line[path] = current_line
                 current_line += 1
+            elif i == len(parts) - 1:
+                # the line is there already, drawn for a longer name that begins with
+                # this one and the separator: it is this field's line
+                line_to_field.setdefault(path_line[path], (key, field))
             current = field_map[path]
 
     has_desc = any(f.description for f in fields.values())
@@ -65,11 +72,11 @@ def create_aligned_tree_and_table(
         if line in line_to_field:
             key, field = line_to_field[line]
             # Style field name based on required status
-            name_style = "bold magenta" if field.is_required else "magenta"
+            name_style = "bold magenta" if field.is_required() else "magenta"
             if skip_parent_key:
                 keys = key.split(sep)
                 key_str = (
-                    "  " * (len(keys) - 1) + "." + keys[-1]
+                    "  " * (len(keys) - 1) + sep + keys[-1]
                     if len(keys) > 1
                     else "--" + key
                 )
@@ -86,8 +93,18 @@ def create_aligned_tree_and_table(
             else:
                 if field.is_required():
                     status = Text("Required", style="yellow bold")
-                else:
+                elif field.default_factory is None:
                     status = Text(f"{field.default}", style="yellow")
+                elif field.default_factory_takes_validated_data:
+                    # computed from the other fields: there is no value to show yet
+                    status = Text("<factory>", style="yellow")
+                else:
+                    try:
+                        default = field.get_default(call_default_factory=True)
+                    except Exception:
+                        # it needs something that is not there when help is asked for
+                        default = "<factory>"
+                    status = Text(f"{default}", style="yellow")
 
             rows = [field_name, status, type_text]
             if has_desc:
@@ -97,7 +114,7 @@ def create_aligned_tree_and_table(
             table.add_row(*rows)
         else:
             # Add empty row to maintain alignment
-            rows = [None] * 4 if has_desc else 3
+            rows = [None] * (4 if has_desc else 3)
             table.add_row(*rows)
 
     return Group(Text(title, style="bold"), *root.children), table
@@ -149,11 +166,28 @@ def print_help(
     console.print(f"\n[bold]Usage:[/bold] {sys.argv[0]} [OPTIONS]")
 
     # Get and print field tree
+    # The paths are first joined with a character that no field name holds: what lies
+    # below a field cannot be told from a path joined with `sep` when a name holds
+    # `sep` too (`hidden` and `hidden_act` with `sep="_"`).
     fields = utils.get_field_info(
-        model_class, sep=sep, underscore_to_hyphen=underscore_to_hyphen
+        model_class, sep="\0", underscore_to_hyphen=underscore_to_hyphen
     )
+    # `get_field_info` also lists the fields of a model held in a container, which is
+    # how an error at `layers.0.units` is described. They are not options: a container
+    # is given as values (`--layers ...`). A union is not a container: it names what
+    # the field itself can be.
+    containers = tuple(
+        key + "\0"
+        for key, field in fields.items()
+        if get_origin(field.annotation) not in (None, Union, UnionType)
+    )
+    fields = {
+        key.replace("\0", sep): field
+        for key, field in fields.items()
+        if not key.startswith(containers)
+    }
     tree, table = create_aligned_tree_and_table(
-        model_class.__name__, fields, skip_parent_key=skip_parent_key
+        model_class.__name__, fields, sep=sep, skip_parent_key=skip_parent_key
     )
 
     # Create panels
