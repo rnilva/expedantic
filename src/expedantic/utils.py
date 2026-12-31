@@ -1,8 +1,11 @@
 import argparse
 import inspect
-from typing import Any, Type, get_origin, get_args, Sequence
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import is_dataclass
+from types import NoneType, UnionType
+from typing import Annotated, Any, Type, Union, get_origin, get_args
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Json, TypeAdapter
 from pydantic.fields import FieldInfo
 from tap.utils import type_to_str, get_literals
 
@@ -56,13 +59,14 @@ def compose_layers(base: dict[str, Any], layer: dict[str, Any]) -> dict[str, Any
 class FlexibleBooleanAction(argparse.Action):
     """Boolean flag that accepts every conventional spelling.
 
-    Supported forms: `--flag` (True), `--no-flag` (False), `--flag true|false|1|0|yes|no|t|f|y|n`
-    (case-insensitive), and `--flag=VALUE`. An unrecognised value raises a parser error naming the
+    Supported forms: `--flag` (True), `--no-flag` (False), `--flag=VALUE` and `--flag VALUE`,
+    where VALUE is a word pydantic reads as a boolean: `true|false|1|0|yes|no|on|off|t|f|y|n`
+    (case-insensitive). An unrecognised value raises a parser error naming the
     accepted spellings instead of argparse's opaque "unrecognized arguments".
     """
 
-    _TRUE = {"true", "1", "yes", "t", "y"}
-    _FALSE = {"false", "0", "no", "f", "n"}
+    _TRUE = {"true", "1", "yes", "on", "t", "y"}
+    _FALSE = {"false", "0", "no", "off", "f", "n"}
 
     def __init__(self, option_strings, dest, default=None, required=False, help=None, **kwargs):
         kwargs.pop("type", None)  # parity with BooleanOptionalAction: type is implied
@@ -91,14 +95,16 @@ class FlexibleBooleanAction(argparse.Action):
         else:
             parser.error(
                 f"{option_string}: expected a boolean "
-                f"(true/false, 1/0, yes/no — or use --no-{(option_string or '--')[2:]}), got {values!r}"
+                f"(true/false, 1/0, yes/no, on/off — or use --no-{(option_string or '--')[2:]}), "
+                f"got {values!r}"
             )
 
 
 def flatten_dict(d: dict[str, Any], parent_key="", sep=".") -> dict[str, Any]:
     items = []
     for k, v in d.items():
-        new_key = parent_key + sep + k if parent_key else k
+        # keys can be of any type
+        new_key = f"{parent_key}{sep}{k}" if parent_key else str(k)
         if isinstance(v, dict):
             items.extend(flatten_dict(v, parent_key=new_key, sep=sep).items())
         else:
@@ -106,19 +112,28 @@ def flatten_dict(d: dict[str, Any], parent_key="", sep=".") -> dict[str, Any]:
     return dict(items)
 
 
+# How `model_dump()` reports a value, for defaults that never went through a model.
+_dump = TypeAdapter(Any).dump_python
+
+
 def get_default_dict(model: type[BaseModel], not_provided_value=None):
+    """The defaults of `model` as `model_dump()` would report them.
+
+    A required field is `not_provided_value`, or its own defaults when it is a nested model.
+    """
     result: dict[str, Any] = {}
     for name, field_info in model.model_fields.items():
-        if field_info.is_required():
+        if field_info.exclude:
+            continue
+        # a default computed from the other fields is not known until they are
+        if field_info.is_required() or field_info.default_factory_takes_validated_data:
             tp = field_info.annotation
-            if inspect.isclass(tp) and issubclass(tp, BaseModel):
+            if is_base_model(tp):
                 value = get_default_dict(tp, not_provided_value)
             else:
                 value = not_provided_value
         else:
-            value = field_info.get_default(call_default_factory=True)
-            if isinstance(value, BaseModel):
-                value = get_default_dict(type(value), not_provided_value)
+            value = _dump(field_info.get_default(call_default_factory=True))
 
         result[name] = value
     return result
@@ -129,6 +144,7 @@ def get_field_info(
     prefix: str = "",
     sep=".",
     underscore_to_hyphen=False,
+    outer: tuple[type, ...] = (),
 ) -> dict[str, FieldInfo]:
     """
     Recursively extract FieldInfo from a Pydantic BaseModel class, including nested models.
@@ -136,6 +152,7 @@ def get_field_info(
     Args:
         model_cls: The Pydantic BaseModel class to inspect
         prefix: Current prefix for nested field names (used in recursion)
+        outer: The models being inspected around this one (used in recursion)
 
     Returns:
         A dictionary mapping field paths to their FieldInfo objects
@@ -160,6 +177,7 @@ def get_field_info(
         # }
     """
     result = {}
+    outer = (*outer, model_cls)
 
     # Get model's field definitions
     model_fields = model_cls.model_fields
@@ -177,44 +195,115 @@ def get_field_info(
         # Get the field type
         field_type = field.annotation
 
-        # Handle Optional/Union types
-        origin = get_origin(field_type)
-        if origin is not None:
-            args = get_args(field_type)
-            # Look for BaseModel in Union types
-            field_type = next(
-                (
-                    arg
-                    for arg in args
-                    if isinstance(arg, type)
-                    and not get_origin(arg)
-                    and issubclass(arg, BaseModel)
-                ),
-                None,
-            )
+        # Handle Optional/Union types: look for the first BaseModel among them
+        if get_origin(field_type) is not None:
+            field_type = next(filter(is_base_model, get_args(field_type)), None)
 
-        # Recursively process nested BaseModels
-        if isinstance(field_type, type) and issubclass(field_type, BaseModel):
+        # Recursively process nested BaseModels; one that contains itself is expanded once
+        if is_base_model(field_type) and field_type not in outer:
             nested_fields = get_field_info(
                 field_type,
                 prefix=f"{full_path}{sep}",
                 underscore_to_hyphen=underscore_to_hyphen,
+                outer=outer,
             )
             result.update(nested_fields)
 
     return result
 
 
-def is_base_model(tp):
+def is_base_model(tp) -> bool:
+    """The one test for "this annotation is a nested model".
+
+    A parametrised generic such as `list[int]` passes for a class on Python 3.10, where
+    `issubclass` then raises under pydantic < 2.11, hence the origin check.
+    """
     return isinstance(tp, type) and not get_origin(tp) and issubclass(tp, BaseModel)
+
+
+def unwrap(tp, *metadata):
+    """The annotation that shapes an option: `X` for `X | None` and for `Annotated[X, ...]`.
+
+    pydantic keeps the metadata of a field apart from its annotation: pass it along. A value
+    that pydantic reads from JSON text (`Json[X]`) is `str`, whatever `X` is.
+    """
+    while not any(m is Json or isinstance(m, Json) for m in metadata):
+        origin = get_origin(tp)
+        if origin is Annotated:
+            tp, *metadata = get_args(tp)
+        elif origin in (Union, UnionType):
+            args = [arg for arg in get_args(tp) if arg is not NoneType]
+            if len(args) != 1:
+                return tp
+            tp, metadata = args[0], ()
+        else:
+            return tp
+    return str
+
+
+def is_container(tp, *kinds: type) -> bool:
+    """Whether the annotation `tp`, bare or parametrised, is a container of one of `kinds`.
+
+    Text is not a container: `str` and `bytes` are sequences only by accident.
+    """
+    tp = get_origin(tp) or tp
+    return (
+        isinstance(tp, type)
+        and issubclass(tp, kinds)
+        and not issubclass(tp, (str, bytes, bytearray))
+    )
+
+
+def imply_sections(
+    model: type[BaseModel], data: dict[str, Any], outer: tuple[type, ...] = ()
+) -> dict[str, Any]:
+    """Add to `data`, in place, each nested model it leaves out that has no default, as `{}`.
+
+    A nested model declared without a default exists wherever its parent is being set, and
+    pydantic fills its fields. `data` is keyed by field name, as the options are: a field
+    that pydantic reads by an alias is left to pydantic.
+    """
+    outer = (*outer, model)
+    for name, field_info in model.model_fields.items():
+        tp = unwrap(field_info.annotation)
+        if not is_base_model(tp) or tp in outer:
+            continue
+        if field_info.alias or field_info.validation_alias:
+            continue
+        if field_info.is_required() and tp is field_info.annotation:
+            data.setdefault(name, {})
+        if isinstance(data.get(name), dict):
+            imply_sections(tp, data[name], outer)
+    return data
+
+
+def token_type(tp):
+    """What argparse may call on one token of an option annotated `tp`.
+
+    A class is used only when its constructor reads text. `bool("false")` is True,
+    `type("x")` is `str`, `list("ab")` is `["a", "b"]` and a dataclass takes the token for
+    its first field: those, and whatever is not a plain class (a union, a type variable),
+    stay text for pydantic.
+    """
+    tp = unwrap(tp)
+    if (
+        any(tp is cls for cls in (Any, bool, type))
+        or not isinstance(tp, type)
+        or get_origin(tp)
+        or is_container(tp, Mapping, Sequence, Set)
+        or is_dataclass(tp)
+    ):
+        return str
+    return tp
 
 
 class ArgumentParser(argparse.ArgumentParser):
     def _get_value(self, action, arg_string):
         try:
             return super()._get_value(action, arg_string)
-        except (argparse.ArgumentError, TypeError, ValueError):
-            # Return the original string if type conversion fails
+        except Exception:
+            # Return the original string if type conversion fails, whatever the
+            # converter raised: pydantic reports the value that does not fit.
             return arg_string
 
     def _check_value(self, action, value):
@@ -238,8 +327,8 @@ class ArgumentParser(argparse.ArgumentParser):
             else:
                 processed_unknown.append(arg)
 
-        # Make it accept any argument
-        for arg in processed_unknown:
+        # Make it accept any argument, once: an option may be typed again, and the last one wins
+        for arg in dict.fromkeys(processed_unknown):
             if arg.startswith("--"):
                 name = arg[2:]  # strip off the --
                 unknown_parser.add_argument(

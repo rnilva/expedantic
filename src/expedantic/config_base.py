@@ -1,20 +1,17 @@
 import argparse
-import inspect
+import dataclasses
 import json
 
 from abc import ABC
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence, Set
 from io import IOBase
 from pathlib import Path
-from types import UnionType
 from typing import (
     Any,
     Callable,
     ClassVar,
-    Sequence,
     Type,
     Literal,
-    Union,
     get_origin,
     get_args,
 )
@@ -34,7 +31,9 @@ DIFF_PRINT_MODE = Literal["none", "tree", "tree_dim", "tree_skip"]
 
 class ConfigBase(pydantic.BaseModel, Mapping, ABC):
     model_config = pydantic.ConfigDict(
-        extra="forbid", protected_namespaces=("model_", "expedantic_")
+        extra="forbid",
+        protected_namespaces=("model_", "expedantic_"),
+        validate_default=True,  # a default is held to its annotation like any other value
     )
 
     _mutually_exclusive_sets: list[set[str]] = []
@@ -218,25 +217,34 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         supporting deep nesting by using the specified separator `sep` to denote hierarchy in argument
         names. It handles various data types appropriately and allows for the specification of default
         values directly in the command line invocation or through a configuration file.
+
+        Only the options that were typed reach pydantic: they are merged, key by key, into the
+        content of the configuration file (if any), and pydantic resolves every field that neither
+        sets. A nested config declared without a default is created from its own defaults.
         """
         console = Console()
 
         def _parse_params(
             parser: argparse.ArgumentParser,
-            cls: Type[ConfigBase],
+            cls: Type[pydantic.BaseModel],
             parent_key: str = "",
             sep=sep,
+            outer: tuple[type, ...] = (),
         ):
+            outer = (*outer, cls)
             for name, field_info in cls.model_fields.items():
                 if parent_key:
                     name = f"{parent_key}{sep}{name}"
 
-                tp = field_info.annotation
-                assert tp is not None
+                assert field_info.annotation is not None
+                # `X | None` takes the options of X: pydantic validates the whole annotation
+                tp = utils.unwrap(field_info.annotation, *field_info.metadata)
                 origin = get_origin(tp)
 
-                if not origin and inspect.isclass(tp) and issubclass(tp, ConfigBase):
-                    _parse_params(parser, tp, name, sep)
+                # A config that contains itself is expanded once. Options below that are not
+                # declared, and are passed on as they are typed, like any unknown option.
+                if utils.is_base_model(tp) and tp not in outer:
+                    _parse_params(parser, tp, name, sep, outer)
                     continue
 
                 if replace_underscore_to_hyphen:
@@ -244,49 +252,34 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
 
                 names = [f"--{name}"]
                 kwargs = {}
-                kwargs["type"] = tp
+                kwargs["type"] = utils.token_type(tp)
+                # argparse only reports what was typed: pydantic owns the defaults
+                kwargs["default"] = utils._NOT_PROVIDED
 
-                annot_repr = str(tp) if origin else tp.__name__
-
-                if tp is Any:
-                    kwargs["type"] = str
-                elif tp is bool:
+                if tp is bool:
                     kwargs["action"] = utils.FlexibleBooleanAction
                 elif origin is Literal:
-                    var_type, literals = utils.get_literals(tp, name)
-                    kwargs["type"] = var_type
-                    kwargs["choices"] = literals
-                    annot_repr = annot_repr.replace("typing.", "")
-                elif (origin or tp) in {list, set, tuple}:
+                    try:
+                        var_type, literals = utils.get_literals(tp, name)
+                        kwargs["type"] = var_type
+                        kwargs["choices"] = literals
+                    except argparse.ArgumentTypeError:
+                        # literals tap cannot spell, e.g. enum members
+                        kwargs["type"] = str
+                elif (
+                    utils.is_container(tp, Mapping)
+                    or utils.is_base_model(tp)
+                    or dataclasses.is_dataclass(tp)
+                ):
+                    # a mapping, or a value with named fields that is not expanded,
+                    # is one YAML value
+                    kwargs["type"] = YAML().load
+                elif utils.is_container(tp, Sequence, Set):
                     kwargs["nargs"] = "*"
                     args = get_args(tp)
-                    kwargs["type"] = args[0] if args else str
-                elif origin in {UnionType, Union}:
-                    kwargs["type"] = (
-                        str  # Try to solve union types via pydantic internal.
-                    )
-                    if origin is Union:
-                        args: tuple[type, ...] = get_args(tp)
-                        annot_repr = " | ".join(map(lambda a: a.__name__, args))
-                elif (origin or tp) is dict:
-                    # Only create a YAML parser when the option is supplied.
-                    kwargs["type"] = lambda value: YAML().load(value)
-
-                if field_info.is_required():
-                    req_repr = "required"
-                    if not require_default_file:
-                        kwargs["default"] = utils._NOT_PROVIDED
-                else:
-                    default_value = field_info.get_default(call_default_factory=True)
-                    req_repr = f"default: {default_value}"
-                    if not require_default_file:
-                        kwargs["default"] = default_value
-
-                help = field_info.description + " " if field_info.description else ""
-                kwargs["help"] = help + f"({annot_repr}, {req_repr})"
-
-                if require_default_file:
-                    kwargs["default"] = utils._NOT_PROVIDED
+                    # every token is converted alike: as an item, when the items share a type
+                    same = args and all(arg in (args[0], ...) for arg in args)
+                    kwargs["type"] = utils.token_type(args[0] if same else str)
 
                 parser.add_argument(*names, **kwargs)
 
@@ -315,14 +308,15 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         for k, v in parsed_dict.items():
             if v is utils._NOT_PROVIDED:
                 continue
-            keys = k.split(sep)
-            current_level = nested_args_dict
-            for key in keys[:-1]:
-                current_level = current_level.setdefault(key, {})
-            current_level[keys[-1]] = v
+            *parents, leaf = k.split(sep)
+            layer = {leaf: v}
+            for key in reversed(parents):
+                layer = {key: layer}
+            utils.update_recursively(nested_args_dict, layer)
 
         file_layer = utils.compose_layers({}, file_dict)             # snapshot before the CLI merge (provenance)
         file_dict = utils.update_recursively(file_dict, nested_args_dict)
+        utils.imply_sections(cls, file_dict)
 
         try:
             instance = cls.model_validate(file_dict)
@@ -376,11 +370,13 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
             cls.print_diff_to_default(final, diff_print_mode)
             return
         default_dict = utils.get_default_dict(cls, utils._NOT_PROVIDED)
-        base = utils.compose_layers(default_dict, file_layer)
-        try:  # normalize through the model so YAML-vs-coerced reprs don't show as spurious deltas
-            base = cls.model_validate(base).model_dump()
-        except pydantic.ValidationError:
-            pass  # required fields absent from the file: display the raw layers instead
+        try:  # what the file alone resolves to, as `parse_args` would read it
+            file_input = utils.imply_sections(cls, utils.compose_layers({}, file_layer))
+            base = cls.model_validate(file_input).model_dump()
+        except Exception:
+            # The file is not the whole input: a required field may be absent from it, and
+            # a validator that reads the rest may raise anything. Display the raw layers.
+            base = utils.compose_layers(default_dict, file_layer)
         dim_unchanged, skip_unchanged = (
             diff_print_mode == "tree_dim",
             diff_print_mode == "tree_skip",

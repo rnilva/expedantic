@@ -112,68 +112,55 @@ def create_diff_tree(
 
     def add_list_to_tree(lst: list, tree: Tree, style: StyleType | None = None) -> None:
         for i, value in enumerate(lst):
+            node = tree.add(create_value_text(f"[{i}]", value, style))
             if isinstance(value, dict):
-                node = tree.add(Text(f"[{i}]"), style=style)
                 add_dict_to_tree(value, node, style=style)
-            else:
-                tree.add(Text(f"[{i}] {repr(value)}"), style=style)
+            elif isinstance(value, list):
+                add_list_to_tree(value, node, style=style)
 
     def compare_values(key: str, v1: Any, v2: Any, tree: Tree) -> None:
-        if isinstance(v2, dict):
-            if isinstance(v1, dict):
-                node = tree.add(Text(key, style="bold"))
-                create_diff_tree(
-                    v1,
-                    v2,
-                    node,
-                    dim_unchanged=dim_unchanged,
-                    skip_unchanged=skip_unchanged,
-                )
-            elif v1 is _NOT_PROVIDED:
-                node = tree.add(Text(key, style="bold"))
-                create_diff_tree(
-                    {k: _NOT_PROVIDED for k in v2},
-                    v2,
-                    node,
-                    dim_unchanged=dim_unchanged,
-                    skip_unchanged=skip_unchanged,
-                )
+        if isinstance(v2, dict) and (isinstance(v1, dict) or v1 is _NOT_PROVIDED):
+            node = tree.add(Text(key, style="bold"))
+            create_diff_tree(
+                v1 if isinstance(v1, dict) else dict.fromkeys(v2, _NOT_PROVIDED),
+                v2,
+                node,
+                dim_unchanged=dim_unchanged,
+                skip_unchanged=skip_unchanged,
+            )
         elif isinstance(v1, list) and isinstance(v2, list):
             node = tree.add(Text(key, style="bold"))
             if v1 == v2:
                 if not skip_unchanged:
                     style = "dim" if dim_unchanged else get_value_style(v1)
-                    for i, v in enumerate(v1):
-                        node.add(create_value_text(f"[{i}]", v, style))
+                    add_list_to_tree(v1, node, style)
             else:
                 node_1 = node.add(Text("Previous:", style=DIFF_STYLE_MAP["previous"]))
-                for i, v in enumerate(v1):
-                    node_1.add(
-                        create_value_text(f"[{i}]", v, DIFF_STYLE_MAP["previous"])
-                    )
+                add_list_to_tree(v1, node_1, DIFF_STYLE_MAP["previous"])
                 node_2 = node.add(Text("Current:", style=DIFF_STYLE_MAP["current"]))
-                for i, v in enumerate(v2):
-                    node_2.add(
-                        create_value_text(f"[{i}]", v, DIFF_STYLE_MAP["current"])
-                    )
-        else:
-            if v1 == v2:
-                if not skip_unchanged:
-                    style = "dim" if dim_unchanged else get_value_style(v1)
-                    tree.add(create_value_text(key, v1, style))
-            elif v1 is _NOT_PROVIDED:
-                texts = [
-                    (f"{key}: ", DIFF_STYLE_MAP["modified"]),
-                    (repr(v2), get_value_style(v2)),
-                    (" (Assigned)", DIFF_STYLE_MAP["unchanged"]),
-                ]
-                node = tree.add(Text.assemble(*texts))
-            else:
-                node = tree.add(Text(key, style=DIFF_STYLE_MAP["modified"]))
-                node.add(
-                    Text(f"Previous: {repr(v1)}", style=DIFF_STYLE_MAP["previous"])
-                )
-                node.add(Text(f"Current: {repr(v2)}", style=DIFF_STYLE_MAP["current"]))
+                add_list_to_tree(v2, node_2, DIFF_STYLE_MAP["current"])
+        elif v1 == v2:
+            if not skip_unchanged:
+                style = "dim" if dim_unchanged else get_value_style(v1)
+                tree.add(create_value_text(key, v1, style))
+        elif v1 is _NOT_PROVIDED:
+            texts = [
+                (f"{key}: ", DIFF_STYLE_MAP["modified"]),
+                (repr(v2), get_value_style(v2)),
+                (" (Assigned)", DIFF_STYLE_MAP["unchanged"]),
+            ]
+            node = tree.add(Text.assemble(*texts))
+        else:  # modified, whatever the two types are
+            node = tree.add(Text(key, style=DIFF_STYLE_MAP["modified"]))
+            for side, value, style in (
+                ("Previous", v1, DIFF_STYLE_MAP["previous"]),
+                ("Current", v2, DIFF_STYLE_MAP["current"]),
+            ):
+                if isinstance(value, dict):
+                    side_node = node.add(Text(f"{side}:", style=style))
+                    add_dict_to_tree(value, side_node, style=style)
+                else:
+                    node.add(Text(f"{side}: {repr(value)}", style=style))
 
     # Start with a new tree if none is provided
     if parent is None:
