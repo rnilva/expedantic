@@ -57,7 +57,9 @@ Find some examples [here](./examples/).
 
 ## Features
 
-- Type validation using `pydantic`.
+- Type validation using `pydantic`. Defaults are validated like any other value, by your own
+    validators too: `out: Path = "runs"` gives a `Path`, and `steps: int = None` is an error
+    unless it is set.
 
 - JSON schema generation for autocompletion on yaml files.
     You can facilitate efficient yaml editing on IDEs such as [VS Code](https://code.visualstudio.com/).
@@ -124,10 +126,23 @@ Find some examples [here](./examples/).
     ```
 
     Boolean fields accept every conventional spelling: `--flag` (true), `--no-flag` (false),
-    `--flag true|false|1|0|yes|no` (and `t/f/y/n`), and `--flag=false`. An unrecognised value
+    `--flag true|false|1|0|yes|no|on|off` (and `t/f/y/n`), and `--flag=false`. An unrecognised value
     fails with a message naming the accepted forms. With `require_default_file=True`, put the
     config-file path before any bare `--flag` (a bare flag would otherwise try to consume the
     path as its value, and fail loudly).
+
+    The options of a field follow its shape, not the spelling of its annotation: a nested config
+    has dotted options, a list, set or tuple takes any number of values (`--sizes 1 2 3`), a
+    mapping or a dataclass takes one YAML value (`--options '{a: 1}'`), and `X | None` takes
+    the options of `X`.
+
+    Only what you type is passed on. Options are merged, key by key, into the config file (if
+    one is given), and pydantic resolves every field that neither sets. A field that is set,
+    even in part, no longer falls back to its default: with
+    `options: dict[str, int] = {"a": 1, "b": 2}`, `--options.a 5` gives `{"a": 5}`, exactly as
+    `options: {a: 5}` in a config file does. A `mode="before"` validator likewise sees only
+    what was set, as it does when the config is built directly. A nested config declared
+    without a default (`inner_config: MyInnerConfig`) is created from its own defaults.
 
 - Configuration provenance — layered diffs. With a config file
   (`parse_args(require_default_file=True)`), the printed diff splits into one tree per layer:
