@@ -7,19 +7,19 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from rich.console import Console, Group
 from rich.tree import Tree
-from rich.table import Table
+from rich.table import Column, Table
 from rich.text import Text
 from rich.panel import Panel
 from rich.columns import Columns
 
-from .utils import format_type
+from .utils import format_type, one_line
 from .. import utils
 
 
 def create_aligned_tree_and_table(
     title: str, fields: dict[str, FieldInfo], sep=".", skip_parent_key: bool = False
-) -> tuple[Tree, Table]:
-    """Create a tree and table with aligned rows."""
+) -> tuple[Tree, Table, dict[str, list[Text]]]:
+    """Create a tree and table with aligned rows, and what the table cuts short."""
     # Create tree
     root = Tree("")
     field_map = {}  # Map of paths to tree nodes
@@ -60,12 +60,16 @@ def create_aligned_tree_and_table(
     # Create table with proper spacing
     table = Table(show_header=True, box=None, padding=(0, 1), collapse_padding=True)
     table.add_column("Field", style="magenta")
-    table.add_column("Default", style="yellow")
+    table.add_column(
+        "Default", style="yellow", max_width=30 if has_desc else 40, overflow="fold"
+    )
     table.add_column("Type", max_width=30 if has_desc else 60, no_wrap=True)
     if has_desc:
         table.add_column(
             "Description", style="white", max_width=30 if has_desc else 60, no_wrap=True
         )
+    # What the table has no room for is given whole in Extras, in the table's columns
+    whole: dict[str, list[Text]] = {column.header: [] for column in table.columns}
 
     # Second pass: add aligned table rows
     for line in range(current_line):
@@ -89,12 +93,12 @@ def create_aligned_tree_and_table(
 
             # Format status
             if utils.is_base_model(field.annotation):
-                status = ""
+                status = Text("")
             else:
                 if field.is_required():
                     status = Text("Required", style="yellow bold")
                 elif field.default_factory is None:
-                    status = Text(f"{field.default}", style="yellow")
+                    status = Text(one_line(f"{field.default}"), style="yellow")
                 elif field.default_factory_takes_validated_data:
                     # computed from the other fields: there is no value to show yet
                     status = Text("<factory>", style="yellow")
@@ -104,30 +108,50 @@ def create_aligned_tree_and_table(
                     except Exception:
                         # it needs something that is not there when help is asked for
                         default = "<factory>"
-                    status = Text(f"{default}", style="yellow")
+                    status = Text(one_line(f"{default}"), style="yellow")
 
-            rows = [field_name, status, type_text]
+            # A row is one line, as its line of the tree is. A description is given as
+            # argparse gives help: a line break or other white space as one space
+            description = " ".join((field.description or "").split())
+
+            # A default that is wider than its column is cut here, where it stays one
+            # line: left to the column, it would be wrapped onto more
+            shown = status.copy()
+            shown.truncate(table.columns[1].max_width, overflow="ellipsis")
+
+            rows = [field_name, shown, type_text]
             if has_desc:
-                rows.append(field.description)
+                rows.append(description)
 
             # Add row with field information
             table.add_row(*rows)
+            # A cell that is wider than its column is cut short
+            cells = [status, type_text, Text(description)]
+            if any(
+                cell.cell_len > column.max_width
+                for cell, column in zip(cells, table.columns[1:])
+            ):
+                written = Text(field.description or "")
+                row = [Text(f"--{key}", style="magenta"), status, type_text, written]
+                for listed, cell in zip(whole.values(), row):
+                    listed.append(cell)
         else:
             # Add empty row to maintain alignment
             rows = [None] * (4 if has_desc else 3)
             table.add_row(*rows)
 
-    return Group(Text(title, style="bold"), *root.children), table
+    # Extras has a column for the defaults only if the table cut one of them
+    if all(cell.cell_len <= table.columns[1].max_width for cell in whole["Default"]):
+        del whole["Default"]
+
+    return Group(Text(title, style="bold"), *root.children), table, whole
 
 
-def create_extra(fields: dict[str, FieldInfo]):
-    table = Table("Field", "Type", "Description", box=None)
-    for k, f in fields.items():
-        text = format_type(f.annotation)
-        desc = Text(f.description if f.description is not None else "")
-        if text.cell_len + desc.cell_len <= 60:
-            continue
-        table.add_row(Text(f"--{k}", style="magenta"), text, desc)
+def create_extra(columns: dict[str, list[Text]]):
+    # A row is whole here: a word that is longer than its column is folded, not cut
+    table = Table(*(Column(header, overflow="fold") for header in columns), box=None)
+    for row in zip(*columns.values()):
+        table.add_row(*row)
 
     return Panel(table, title="Extras", border_style="blue")
 
@@ -186,7 +210,7 @@ def print_help(
         for key, field in fields.items()
         if not key.startswith(containers)
     }
-    tree, table = create_aligned_tree_and_table(
+    tree, table, whole = create_aligned_tree_and_table(
         model_class.__name__, fields, sep=sep, skip_parent_key=skip_parent_key
     )
 
@@ -198,5 +222,5 @@ def print_help(
     console.print(columns)
 
     if extra_panel:
-        extra_panel = create_extra(fields)
+        extra_panel = create_extra(whole)
         console.print(extra_panel)

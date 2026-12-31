@@ -2,7 +2,7 @@ import io
 import threading
 import unittest
 from collections.abc import Sequence
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import ValidationError
 from rich.console import Console
@@ -74,14 +74,76 @@ class Hidden(ConfigBase):
     hidden_act: str = "relu"
 
 
+class Tuned(ConfigBase):
+    # each has a cell that is too long for the table, beside a short one
+    rate: float = Field(0.1, description="Step size of the optimiser, per batch")
+    optimiser: Literal["adam", "adamw", "sgd", "rmsprop", "adagrad"] = "adam"
+
+
+class Wordy(ConfigBase):
+    # what one line of a table cannot hold: a line break, a tab and a line separator,
+    # in a description, in a default, in what a factory gives and in a Literal
+    seed: int = Field(0, description="Random seed")
+    mode: str = Field("fast", description="fast: skip checks\n    safe: run them all")
+    banner: str = "one\ntwo"
+    footer: str = Field(default_factory=lambda: "three\nfour")
+    header: str = "id\tname\tscore"
+    rule: str = "above\u2028below"
+    newline: Literal["\n", "\r\n"] = "\n"
+    epochs: int = Field(90, description="Passes over the data")
+
+
+class Stored(ConfigBase):
+    # words with no space to wrap at: a path, and an address in a description
+    seed: int = 0
+    checkpoint: str = "/data/runs/2026/resnet50/checkpoint.pt"
+
+
+class Linked(ConfigBase):
+    weights: str = Field(
+        "latest.pt",
+        description="See https://example.org/docs/reference/configuration/weights.html",
+    )
+
+
+class Wide(ConfigBase):
+    # defaults that are longer than the table has room for: one wraps, one cannot
+    seed: int = 0
+    sizes: list[int] = [2048, 2048, 1024, 1024, 512, 512, 256, 256, 128, 128, 64, 64]
+    checkpoint: str = "/data/experiments/2026/resnet50-imagenet/checkpoints/latest.pt"
+    epochs: int = 90
+
+
+class Roomy(ConfigBase):
+    # 34 characters: there is room for them, unless descriptions take a column
+    sizes: list[int] = [2048, 2048, 1024, 1024, 512, 512]
+
+
+class Tight(ConfigBase):
+    sizes: list[int] = Field([2048, 2048, 1024, 1024, 512, 512], description="Widths")
+
+
+calls = []
+
+
+def numbered() -> str:
+    """A default too long for the table, and a new one each time it is asked for."""
+    calls.append(None)
+    return f"run number {len(calls)} of a factory that is asked only once"
+
+
+class Counted(ConfigBase):
+    run: str = Field(default_factory=numbered)
+
+
 class Guarded(ConfigBase):
     # a default that cannot be copied
     guard: object = threading.Lock()
 
 
-def render(model, **kwargs) -> str:
+def render(model, width=200, **kwargs) -> str:
     """The help of `model` as text."""
-    console = Console(file=io.StringIO(), width=200, force_terminal=False)
+    console = Console(file=io.StringIO(), width=width, force_terminal=False)
     print_help(model, console=console, **kwargs)
     return console.file.getvalue()
 
@@ -98,9 +160,18 @@ def row(text: str, option: str) -> str:
     return next(line for line in text.splitlines() if f" {option} " in line)
 
 
+def column(text: str, header: str) -> str:
+    """What the table in `text` holds under `header`, the lines of a cell joined."""
+    top = next(line for line in text.splitlines() if f" {header} " in line)
+    start = top.index(header)
+    after = top[start + len(header) :].strip(" │")
+    end = top.index(after, start + len(header)) if after else len(top) - 1
+    return "".join(line[start:end].strip() for line in text.splitlines())
+
+
 class TestHelp(unittest.TestCase):
     def test_only_required_fields_are_bold(self):
-        _, table = create_aligned_tree_and_table(
+        _, table, _ = create_aligned_tree_and_table(
             "Required", utils.get_field_info(Required)
         )
         style = {cell.plain: cell.style for cell in table.columns[0].cells}
@@ -112,7 +183,7 @@ class TestHelp(unittest.TestCase):
         # and the table has a blank row beside it, with or without descriptions.
         for name in ("seed", "lr"):
             with self.subTest(field=name):
-                tree, table = create_aligned_tree_and_table(
+                tree, table, _ = create_aligned_tree_and_table(
                     "Config", {"group.child": Required.model_fields[name]}
                 )
                 self.assertEqual(lines(tree), ["Config", "group", "└── child"])
@@ -164,6 +235,82 @@ class TestHelp(unittest.TestCase):
         print_validation_errors(Network, caught.exception, console)
         self.assertIn("layers.0.units", console.file.getvalue())
         self.assertIn("neurons", console.file.getvalue())
+
+    def test_extras_has_what_the_table_cuts_short(self):
+        details, extras = render(Tuned).split("Extras")
+        self.assertIn("…", row(details, "--rate"))
+        self.assertIn("…", row(details, "--optimiser"))
+        self.assertIn("Step size of the optimiser, per batch", row(extras, "--rate"))
+        self.assertIn(
+            "[adam, adamw, sgd, rmsprop, adagrad]", row(extras, "--optimiser")
+        )
+
+    def test_row_is_one_line_whatever_its_cells_hold(self):
+        details, extras = render(Wordy).split("Extras")
+        # every line of the tree is beside the row of its own field
+        for name in Wordy.model_fields:
+            self.assertIn(f"│{name} ", row(details, f"--{name}"))
+        # what is not a character of the line is shown as Python writes it
+        self.assertIn(" one\\ntwo ", row(details, "--banner"))
+        self.assertIn(" three\\nfour ", row(details, "--footer"))
+        self.assertIn(" id\\tname\\tscore ", row(details, "--header"))
+        self.assertIn(" above\\u2028below ", row(details, "--rule"))
+        self.assertIn(" \\n ", row(details, "--newline"))
+        self.assertIn(" [\\n, \\r\\n] ", row(details, "--newline"))
+        # a description is one line in the table, and as it is written in Extras
+        self.assertIn(" fast: skip checks safe: run t… ", row(details, "--mode"))
+        self.assertIn(" safe: run them all ", extras)
+
+    def test_word_without_room_is_folded_not_cut(self):
+        # the console is narrower than the table: its widest column gives way
+        details = render(Stored, width=50).split("Details")[1].split("Extras")[0]
+        self.assertIn(Stored().checkpoint, column(details, "Default"))
+        # Extras is where a row is whole, however narrow it is
+        extras = render(Linked, width=60).split("Extras")[1]
+        address = "https://example.org/docs/reference/configuration/weights.html"
+        self.assertIn(address, column(extras, "Description"))
+
+    def test_long_default_is_cut_in_the_table_and_whole_in_extras(self):
+        text = render(Wide, width=100)
+        # the tree is beside the table: rows as long as these put it above
+        top = next(line for line in text.splitlines() if line.startswith("╭"))
+        self.assertIn("Structure", top)
+        self.assertIn("Details", top)
+        details, extras = text.split("Extras")
+        self.assertIn(
+            " [2048, 2048, 1024, 1024, 512, 512, 256,… ", row(details, "--sizes")
+        )
+        self.assertIn(
+            " /data/experiments/2026/resnet50-imagene… ", row(details, "--checkpoint")
+        )
+        # Extras has room for them: it has no column for descriptions that are not there
+        self.assertIn(f" {Wide().sizes} ", row(extras, "--sizes"))
+        self.assertIn(f" {Wide().checkpoint} ", row(extras, "--checkpoint"))
+        self.assertNotIn("Description", extras)
+        # where it has no room for the path on one line either, the path is folded
+        extras = render(Wide, width=80).split("Extras")[1]
+        self.assertIn(Wide().checkpoint, column(extras, "Default"))
+
+    def test_room_for_a_default_depends_on_descriptions(self):
+        whole = " [2048, 2048, 1024, 1024, 512, 512] "
+        text = render(Roomy)
+        self.assertIn(whole, row(text, "--sizes"))
+        # no default was cut: Extras has no column for them
+        self.assertNotIn("Default", text.split("Extras")[1])
+
+        details, extras = render(Tight).split("Extras")
+        self.assertIn(" [2048, 2048, 1024, 1024, 512,… ", row(details, "--sizes"))
+        self.assertIn(whole, row(extras, "--sizes"))
+
+    def test_cut_default_and_whole_default_are_one_value(self):
+        calls.clear()
+        details, extras = render(Counted).split("Extras")
+        # the factory is asked once: what is cut and what is whole are one value
+        cut = " run number 1 of a factory that is asked… "
+        whole = " run number 1 of a factory that is asked only once "
+        self.assertIn(cut, row(details, "--run"))
+        self.assertIn(whole, row(extras, "--run"))
+        self.assertEqual(len(calls), 1)
 
     def test_default_from_a_factory(self):
         text = render(Factories)
