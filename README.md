@@ -129,6 +129,13 @@ Find some examples [here](./examples/).
     config-file path before any bare `--flag` (a bare flag would otherwise try to consume the
     path as its value, and fail loudly).
 
+    Only what you type is passed on. Options are merged, key by key, into the config file (if
+    one is given), and pydantic resolves every field that neither sets. A field that is set,
+    even in part, no longer falls back to its default: with `options: dict = {"a": 1, "b": 2}`,
+    `--options.a 5` gives `{"a": 5}`, exactly as `options: {a: 5}` in a config file does. A
+    nested config declared without a default (`inner_config: MyInnerConfig`) is created from
+    its own defaults.
+
 - Configuration provenance — layered diffs. With a config file
   (`parse_args(require_default_file=True)`), the printed diff splits into one tree per layer:
   `defaults → config file` (how the committed file deviates from the schema defaults) and

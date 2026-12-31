@@ -109,7 +109,8 @@ def flatten_dict(d: dict[str, Any], parent_key="", sep=".") -> dict[str, Any]:
 def get_default_dict(model: type[BaseModel], not_provided_value=None):
     result: dict[str, Any] = {}
     for name, field_info in model.model_fields.items():
-        if field_info.is_required():
+        # a default computed from the other fields is not known until they are
+        if field_info.is_required() or field_info.default_factory_takes_validated_data:
             tp = field_info.annotation
             if inspect.isclass(tp) and issubclass(tp, BaseModel):
                 value = get_default_dict(tp, not_provided_value)

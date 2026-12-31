@@ -218,8 +218,13 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         supporting deep nesting by using the specified separator `sep` to denote hierarchy in argument
         names. It handles various data types appropriately and allows for the specification of default
         values directly in the command line invocation or through a configuration file.
+
+        Only the options that were typed reach pydantic: they are merged, key by key, into the
+        content of the configuration file (if any), and pydantic resolves every field that neither
+        sets. A nested config declared without a default is created from its own defaults.
         """
         console = Console()
+        sections: list[str] = []  # required nested configs, parents first
 
         def _parse_params(
             parser: argparse.ArgumentParser,
@@ -236,6 +241,8 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                 origin = get_origin(tp)
 
                 if not origin and inspect.isclass(tp) and issubclass(tp, ConfigBase):
+                    if field_info.is_required():
+                        sections.append(name)
                     _parse_params(parser, tp, name, sep)
                     continue
 
@@ -245,8 +252,8 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                 names = [f"--{name}"]
                 kwargs = {}
                 kwargs["type"] = tp
-
-                annot_repr = str(tp) if origin else tp.__name__
+                # argparse only reports what was typed: pydantic owns the defaults
+                kwargs["default"] = utils._NOT_PROVIDED
 
                 if tp is Any:
                     kwargs["type"] = str
@@ -256,7 +263,6 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                     var_type, literals = utils.get_literals(tp, name)
                     kwargs["type"] = var_type
                     kwargs["choices"] = literals
-                    annot_repr = annot_repr.replace("typing.", "")
                 elif (origin or tp) in {list, set, tuple}:
                     kwargs["nargs"] = "*"
                     args = get_args(tp)
@@ -265,28 +271,9 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                     kwargs["type"] = (
                         str  # Try to solve union types via pydantic internal.
                     )
-                    if origin is Union:
-                        args: tuple[type, ...] = get_args(tp)
-                        annot_repr = " | ".join(map(lambda a: a.__name__, args))
                 elif (origin or tp) is dict:
                     # Only create a YAML parser when the option is supplied.
                     kwargs["type"] = lambda value: YAML().load(value)
-
-                if field_info.is_required():
-                    req_repr = "required"
-                    if not require_default_file:
-                        kwargs["default"] = utils._NOT_PROVIDED
-                else:
-                    default_value = field_info.get_default(call_default_factory=True)
-                    req_repr = f"default: {default_value}"
-                    if not require_default_file:
-                        kwargs["default"] = default_value
-
-                help = field_info.description + " " if field_info.description else ""
-                kwargs["help"] = help + f"({annot_repr}, {req_repr})"
-
-                if require_default_file:
-                    kwargs["default"] = utils._NOT_PROVIDED
 
                 parser.add_argument(*names, **kwargs)
 
@@ -315,14 +302,24 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         for k, v in parsed_dict.items():
             if v is utils._NOT_PROVIDED:
                 continue
-            keys = k.split(sep)
-            current_level = nested_args_dict
-            for key in keys[:-1]:
-                current_level = current_level.setdefault(key, {})
-            current_level[keys[-1]] = v
+            *parents, leaf = k.split(sep)
+            layer = {leaf: v}
+            for key in reversed(parents):
+                layer = {key: layer}
+            utils.update_recursively(nested_args_dict, layer)
 
         file_layer = utils.compose_layers({}, file_dict)             # snapshot before the CLI merge (provenance)
         file_dict = utils.update_recursively(file_dict, nested_args_dict)
+
+        # A required nested config exists wherever its parent is being set,
+        # and pydantic fills its fields.
+        for section in sections:
+            *parents, leaf = section.split(sep)
+            level: Any = file_dict
+            for key in parents:
+                level = level.get(key) if isinstance(level, dict) else None
+            if isinstance(level, dict):
+                level.setdefault(leaf, {})
 
         try:
             instance = cls.model_validate(file_dict)

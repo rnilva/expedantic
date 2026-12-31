@@ -1,8 +1,12 @@
 import unittest
 import argparse
+import tempfile
+from pathlib import Path
 from typing import Any
 
-from expedantic import ConfigBase
+import pydantic
+
+from expedantic import ConfigBase, Field
 
 
 class Config(ConfigBase):
@@ -61,3 +65,102 @@ class TestArgParse(unittest.TestCase):
 
         config = Options.parse_args(args=["--options", "{count: 2}"])
         self.assertEqual(config.options, {"count": 2})
+
+
+class Leaf(ConfigBase):
+    name: str = "leaf"
+    k: int = 1
+
+
+class TestDefaults(unittest.TestCase):
+    """argparse reports only what was typed: every default is pydantic's."""
+
+    def parse(self, cls, *args, file: Path | None = None):
+        if file is not None:
+            args = (str(file), *args)
+        return cls.parse_args(
+            args=args, require_default_file=file is not None, print_config=False
+        )
+
+    def test_default_instance_is_kept(self):
+        class Cfg(ConfigBase):
+            leaf: Leaf = Leaf(name="custom")
+
+        self.assertEqual(self.parse(Cfg).leaf.name, "custom")
+
+    def test_only_typed_options_count_as_set(self):
+        class Cfg(ConfigBase):
+            leaf: Leaf = Leaf()
+            lr: float = 0.1
+
+        self.assertEqual(self.parse(Cfg).model_fields_set, set())
+        self.assertEqual(self.parse(Cfg, "--lr", "1").model_fields_set, {"lr"})
+
+    def test_optional_nested_config(self):
+        class Cfg(ConfigBase):
+            leaf: Leaf | None = None
+
+        self.assertIsNone(self.parse(Cfg).leaf)
+        self.assertEqual(self.parse(Cfg, "--leaf.k", "5").leaf, Leaf(k=5))
+
+    def test_nested_pydantic_model(self):
+        class Plain(pydantic.BaseModel):
+            k: int = 1
+
+        class Cfg(ConfigBase):
+            plain: Plain = Plain()
+
+        self.assertEqual(self.parse(Cfg, "--plain.k", "5").plain.k, 5)
+
+    def test_required_nested_config_is_implied(self):
+        class Mid(ConfigBase):
+            leaf: Leaf
+            w: int = 1
+
+        class Cfg(ConfigBase):
+            mid: Mid
+            preset: Mid = Mid(leaf=Leaf(k=9))
+
+        cfg = self.parse(Cfg)
+        self.assertEqual(cfg.mid, Mid(leaf=Leaf()))
+        self.assertEqual(cfg.preset.leaf.k, 9)
+        # setting part of a config rebuilds it, and its required parts with it
+        self.assertEqual(
+            self.parse(Cfg, "--preset.w", "2").preset, Mid(leaf=Leaf(), w=2)
+        )
+
+    def test_default_factory_reading_other_fields(self):
+        class Cfg(ConfigBase):
+            a: int = 2
+            b: int = Field(default_factory=lambda data: data["a"] * 10)
+
+        self.assertEqual(self.parse(Cfg).b, 20)
+        self.assertEqual(self.parse(Cfg, "--a", "3").b, 30)
+
+    def test_option_and_dotted_option_under_it(self):
+        class Cfg(ConfigBase):
+            lr: float = 0.1
+
+        with self.assertRaises(SystemExit):  # a validation error, not a traceback
+            self.parse(Cfg, "--lr", "1", "--lr.x", "2")
+
+    def test_empty_config_file_changes_nothing(self):
+        class Mid(ConfigBase):
+            leaf: Leaf
+            options: dict[str, int] = {"a": 1, "b": 2}
+
+        class Cfg(ConfigBase):
+            mid: Mid
+            preset: Leaf = Leaf(name="custom")
+
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            empty = Path(f.name)
+        self.addCleanup(empty.unlink)
+
+        for args in ([], ["--preset.k", "5"], ["--mid.options.a", "5"]):
+            with self.subTest(args=args):
+                with_file = self.parse(Cfg, *args, file=empty)
+                self.assertEqual(with_file, self.parse(Cfg, *args))
+                self.assertEqual(
+                    with_file.model_fields_set, self.parse(Cfg, *args).model_fields_set
+                )
