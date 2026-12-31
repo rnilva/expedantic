@@ -80,6 +80,11 @@ class Node(ConfigBase):
     child: Optional["Node"] = None
 
 
+class PlainNode(pydantic.BaseModel):
+    name: str = "node"
+    child: Optional["PlainNode"] = None
+
+
 class TestShapes(unittest.TestCase):
     """The options of a field follow its shape, however the annotation spells it."""
 
@@ -103,6 +108,7 @@ class TestShapes(unittest.TestCase):
         self.assertIs(self.parse(Cfg, "--verbose").verbose, True)
         self.assertIs(self.parse(Cfg, "--no-verbose").verbose, False)
         self.assertEqual(self.parse(Cfg, "--sizes", "1", "2").sizes, [1, 2])
+        self.assertEqual(self.parse(Cfg, "--sizes").sizes, [])
         self.assertEqual(self.parse(Cfg, "--table", "{a: 1}").table, {"a": 1})
         self.assertEqual(self.parse(Cfg, "--level", "2").level, 2)
         self.assertEqual(self.parse(Cfg), Cfg())
@@ -234,6 +240,12 @@ class TestShapes(unittest.TestCase):
         self.assertEqual(cfg, Node(child=Node(name="a", child=Node(name="b"))))
         self.assertEqual(self.parse(Node, "--child", "{name: c}").child, Node(name="c"))
 
+        class Cfg(ConfigBase):
+            plain: PlainNode = PlainNode()
+
+        cfg = self.parse(Cfg, "--plain.child", "{name: d}")
+        self.assertEqual(cfg.plain.child, PlainNode(name="d"))
+
     def test_help_and_errors_of_a_config_that_contains_itself(self):
         class Tree(ConfigBase):
             name: str = "root"
@@ -335,6 +347,13 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(
             self.parse(Cfg, "--preset.w", "2").preset, Mid(leaf=Leaf(), w=2)
         )
+
+        class Choice(ConfigBase):
+            leaf: Leaf | None  # None is a value too: one of the two has to be given
+
+        with self.assertRaises(SystemExit):
+            self.parse(Choice)
+        self.assertEqual(self.parse(Choice, "--leaf.k", "2").leaf, Leaf(k=2))
 
     def test_aliased_nested_config_is_left_to_pydantic(self):
         class Alias(ConfigBase):
