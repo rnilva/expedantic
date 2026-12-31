@@ -4,6 +4,8 @@ import tempfile
 from pathlib import Path
 from contextlib import redirect_stdout
 
+import pydantic
+
 from expedantic import ConfigBase, Field
 from expedantic.printers.diff import create_diff_tree
 from expedantic.utils import compose_layers, get_default_dict, update_recursively
@@ -240,6 +242,29 @@ class TestLayeredParse(unittest.TestCase):
         file_diff, cli_diff = buf.getvalue().split("CLI overrides")
         self.assertIn("Current: (0.8, 0.9)", file_diff)
         self.assertNotIn("Previous:", cli_diff)  # nothing was typed
+
+    def test_validator_that_reads_the_whole_input_does_not_break_the_diff(self):
+        class Area(ConfigBase):
+            width: int = 64
+            height: int = 64
+            area: int = 0
+
+            @pydantic.model_validator(mode="before")
+            @classmethod
+            def fill(cls, data):
+                data["area"] = data["width"] * data["height"]
+                return data
+
+        path = self._yaml("height: 3\n")
+        self.addCleanup(path.unlink)
+        with redirect_stdout(io.StringIO()) as buf:
+            cfg = Area.parse_args(
+                require_default_file=True,
+                args=[str(path), "--width", "2"],
+                print_config=False,
+            )
+        self.assertEqual(cfg.area, 6)  # built from the file and the option together
+        self.assertIn("CLI overrides", buf.getvalue())
 
     def test_required_field_missing_from_file_still_prints(self):
         class Strict(ConfigBase):

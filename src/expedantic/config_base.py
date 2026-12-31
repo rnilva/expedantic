@@ -373,8 +373,9 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         try:  # what the file alone resolves to, as `parse_args` would read it
             file_input = utils.imply_sections(cls, utils.compose_layers({}, file_layer))
             base = cls.model_validate(file_input).model_dump()
-        except pydantic.ValidationError:
-            # required fields absent from the file: display the raw layers instead
+        except Exception:
+            # The file is not the whole input: a required field may be absent from it, and
+            # a validator that reads the rest may raise anything. Display the raw layers.
             base = utils.compose_layers(default_dict, file_layer)
         dim_unchanged, skip_unchanged = (
             diff_print_mode == "tree_dim",
