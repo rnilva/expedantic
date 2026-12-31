@@ -225,6 +225,22 @@ class TestLayeredParse(unittest.TestCase):
         self.assertIn("iters: 10", file_diff)
         self.assertNotIn("Previous:", cli_diff)
 
+    def test_file_stage_implies_what_the_parse_implies(self):
+        class Needs(ConfigBase):
+            train: Config.Train  # declared without a default: created from its own
+            betas: tuple[float, float] = (0.9, 0.999)
+
+        path = self._yaml("betas: [0.8, 0.9]\n")
+        self.addCleanup(path.unlink)
+        with redirect_stdout(io.StringIO()) as buf:
+            cfg = Needs.parse_args(
+                require_default_file=True, args=[str(path)], print_config=False
+            )
+        self.assertEqual((cfg.train, cfg.betas), (Config.Train(), (0.8, 0.9)))
+        file_diff, cli_diff = buf.getvalue().split("CLI overrides")
+        self.assertIn("Current: (0.8, 0.9)", file_diff)
+        self.assertNotIn("Previous:", cli_diff)  # nothing was typed
+
     def test_required_field_missing_from_file_still_prints(self):
         class Strict(ConfigBase):
             must: str            # required, no default

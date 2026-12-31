@@ -223,7 +223,6 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         sets. A nested config declared without a default is created from its own defaults.
         """
         console = Console()
-        sections: list[str] = []  # required nested configs, parents first
 
         def _parse_params(
             parser: argparse.ArgumentParser,
@@ -245,8 +244,6 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                 # A config that contains itself is expanded once. Options below that are not
                 # declared, and are passed on as they are typed, like any unknown option.
                 if utils.is_base_model(tp) and tp not in outer:
-                    if field_info.is_required() and tp is field_info.annotation:
-                        sections.append(name)
                     _parse_params(parser, tp, name, sep, outer)
                     continue
 
@@ -319,16 +316,7 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
 
         file_layer = utils.compose_layers({}, file_dict)             # snapshot before the CLI merge (provenance)
         file_dict = utils.update_recursively(file_dict, nested_args_dict)
-
-        # A required nested config exists wherever its parent is being set,
-        # and pydantic fills its fields.
-        for section in sections:
-            *parents, leaf = section.split(sep)
-            level: Any = file_dict
-            for key in parents:
-                level = level.get(key) if isinstance(level, dict) else None
-            if isinstance(level, dict):
-                level.setdefault(leaf, {})
+        utils.imply_sections(cls, file_dict)
 
         try:
             instance = cls.model_validate(file_dict)
@@ -382,8 +370,9 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
             cls.print_diff_to_default(final, diff_print_mode)
             return
         default_dict = utils.get_default_dict(cls, utils._NOT_PROVIDED)
-        try:  # what the file alone resolves to, by pydantic's own rules
-            base = cls.model_validate(file_layer).model_dump()
+        try:  # what the file alone resolves to, as `parse_args` would read it
+            file_input = utils.imply_sections(cls, utils.compose_layers({}, file_layer))
+            base = cls.model_validate(file_input).model_dump()
         except pydantic.ValidationError:
             # required fields absent from the file: display the raw layers instead
             base = utils.compose_layers(default_dict, file_layer)

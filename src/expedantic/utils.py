@@ -252,6 +252,26 @@ def is_container(tp, *kinds: type) -> bool:
     )
 
 
+def imply_sections(
+    model: type[BaseModel], data: dict[str, Any], outer: tuple[type, ...] = ()
+) -> dict[str, Any]:
+    """Add to `data`, in place, each nested model it leaves out that has no default, as `{}`.
+
+    A nested model declared without a default exists wherever its parent is being set, and
+    pydantic fills its fields.
+    """
+    outer = (*outer, model)
+    for name, field_info in model.model_fields.items():
+        tp = unwrap(field_info.annotation)
+        if not is_base_model(tp) or tp in outer:
+            continue
+        if field_info.is_required() and tp is field_info.annotation:
+            data.setdefault(name, {})
+        if isinstance(data.get(name), dict):
+            imply_sections(tp, data[name], outer)
+    return data
+
+
 def token_type(tp):
     """What argparse may call on one token of an option annotated `tp`.
 
