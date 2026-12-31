@@ -1,10 +1,13 @@
+import enum
 import unittest
 import argparse
 import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, NamedTuple, Optional
 
 import pydantic
+from typing_extensions import TypedDict
 
 from expedantic import ConfigBase, Field
 
@@ -65,6 +68,100 @@ class TestArgParse(unittest.TestCase):
 
         config = Options.parse_args(args=["--options", "{count: 2}"])
         self.assertEqual(config.options, {"count": 2})
+
+
+class Node(ConfigBase):
+    name: str = "node"
+    child: Optional["Node"] = None
+
+
+class TestShapes(unittest.TestCase):
+    """The options of a field follow its shape, however the annotation spells it."""
+
+    def parse(self, cls, *args):
+        return cls.parse_args(args=args, print_config=False, diff_print_mode="none")
+
+    def test_optional_takes_the_options_of_its_type(self):
+        class Inner(ConfigBase):
+            nums: list[int] = []
+            flag: bool = True
+
+        class Cfg(ConfigBase):
+            inner: Inner | None = None
+            verbose: bool | None = None
+            sizes: Optional[list[int]] = None
+            table: dict[str, int] | None = None
+            level: Literal[1, 2] | None = None
+
+        cfg = self.parse(Cfg, "--inner.nums", "1", "2", "--no-inner.flag")
+        self.assertEqual(cfg.inner, Inner(nums=[1, 2], flag=False))
+        self.assertIs(self.parse(Cfg, "--verbose").verbose, True)
+        self.assertIs(self.parse(Cfg, "--no-verbose").verbose, False)
+        self.assertEqual(self.parse(Cfg, "--sizes", "1", "2").sizes, [1, 2])
+        self.assertEqual(self.parse(Cfg, "--table", "{a: 1}").table, {"a": 1})
+        self.assertEqual(self.parse(Cfg, "--level", "2").level, 2)
+        self.assertEqual(self.parse(Cfg), Cfg())
+
+    def test_containers_by_kind(self):
+        class Point(NamedTuple):
+            x: int
+            y: int
+
+        class Person(TypedDict):
+            name: str
+            age: int
+
+        class Cfg(ConfigBase):
+            tags: frozenset[str] = frozenset()
+            steps: Sequence[int] = ()
+            point: Point = Point(0, 0)
+            limits: Mapping[str, int] = {}
+            person: Person = {"name": "Ann", "age": 30}
+
+        cfg = self.parse(
+            Cfg,
+            *("--tags", "a", "b", "--steps", "1", "2", "--point", "3", "4"),
+            *("--limits", "{cpu: 2}", "--person", "{name: Tom, age: 17}"),
+        )
+        self.assertEqual(cfg.tags, {"a", "b"})
+        self.assertEqual(list(cfg.steps), [1, 2])
+        self.assertEqual(cfg.point, Point(3, 4))
+        self.assertEqual(cfg.limits, {"cpu": 2})
+        self.assertEqual(cfg.person, {"name": "Tom", "age": 17})
+
+    def test_items_a_constructor_would_misread(self):
+        class Cfg(ConfigBase):
+            flags: list[bool] = []
+            grid: list[list[int]] = []
+
+        cfg = self.parse(Cfg, "--flags", "false", "true")
+        self.assertEqual(cfg.flags, [False, True])  # bool("false") is True
+        with self.assertRaises(SystemExit):  # list("12") is ["1", "2"]
+            self.parse(Cfg, "--grid", "12")
+
+    def test_value_that_cannot_be_read_is_a_validation_error(self):
+        class Cfg(ConfigBase):
+            options: dict = {}
+
+        with self.assertRaises(SystemExit) as raised:
+            self.parse(Cfg, "--options", "{a: 1")
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_literal_of_enum_members(self):
+        class Color(enum.Enum):
+            RED = "red"
+            BLUE = "blue"
+
+        class Cfg(ConfigBase):
+            color: Literal[Color.RED, Color.BLUE] = Color.RED
+            maybe: Literal[Color.RED] | None = None
+
+        self.assertEqual(self.parse(Cfg), Cfg())
+
+    def test_config_that_contains_itself(self):
+        cfg = self.parse(Node, "--child.name", "a", "--child.child.name", "b")
+        self.assertEqual(cfg, Node(child=Node(name="a", child=Node(name="b"))))
+        self.assertEqual(self.parse(Node, "--child", "{name: c}").child, Node(name="c"))
 
 
 class Leaf(ConfigBase):

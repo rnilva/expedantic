@@ -2,7 +2,7 @@ import argparse
 import json
 
 from abc import ABC
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence, Set
 from io import IOBase
 from pathlib import Path
 from types import UnionType
@@ -10,7 +10,6 @@ from typing import (
     Any,
     Callable,
     ClassVar,
-    Sequence,
     Type,
     Literal,
     Union,
@@ -232,19 +231,24 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
             cls: Type[pydantic.BaseModel],
             parent_key: str = "",
             sep=sep,
+            outer: tuple[type, ...] = (),
         ):
+            outer = (*outer, cls)
             for name, field_info in cls.model_fields.items():
                 if parent_key:
                     name = f"{parent_key}{sep}{name}"
 
-                tp = field_info.annotation
-                assert tp is not None
+                assert field_info.annotation is not None
+                # `X | None` takes the options of X: pydantic validates the whole annotation
+                tp = utils.strip_optional(field_info.annotation)
                 origin = get_origin(tp)
 
-                if utils.is_base_model(tp):
-                    if field_info.is_required():
+                # A config that contains itself is expanded once. Options below that are not
+                # declared, and are passed on as they are typed, like any unknown option.
+                if utils.is_base_model(tp) and tp not in outer:
+                    if field_info.is_required() and tp is field_info.annotation:
                         sections.append(name)
-                    _parse_params(parser, tp, name, sep)
+                    _parse_params(parser, tp, name, sep, outer)
                     continue
 
                 if replace_underscore_to_hyphen:
@@ -261,20 +265,28 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                 elif tp is bool:
                     kwargs["action"] = utils.FlexibleBooleanAction
                 elif origin is Literal:
-                    var_type, literals = utils.get_literals(tp, name)
-                    kwargs["type"] = var_type
-                    kwargs["choices"] = literals
-                elif (origin or tp) in {list, set, tuple}:
-                    kwargs["nargs"] = "*"
-                    args = get_args(tp)
-                    kwargs["type"] = args[0] if args else str
+                    try:
+                        var_type, literals = utils.get_literals(tp, name)
+                        kwargs["type"] = var_type
+                        kwargs["choices"] = literals
+                    except argparse.ArgumentTypeError:
+                        # literals tap cannot spell, e.g. enum members
+                        kwargs["type"] = str
                 elif origin in {UnionType, Union}:
                     kwargs["type"] = (
                         str  # Try to solve union types via pydantic internal.
                     )
-                elif (origin or tp) is dict:
-                    # Only create a YAML parser when the option is supplied.
-                    kwargs["type"] = lambda value: YAML().load(value)
+                elif utils.is_container(tp, Mapping) or utils.is_base_model(tp):
+                    # a mapping, or a config that is not expanded, is one YAML value
+                    kwargs["type"] = YAML().load
+                elif utils.is_container(tp, Sequence, Set):
+                    kwargs["nargs"] = "*"
+                    item = next(iter(get_args(tp)), str)
+                    # A constructor would misread a token: bool("false") is True
+                    # and list("ab") is ["a", "b"]. pydantic converts those.
+                    if item is bool or utils.is_container(item, Mapping, Sequence, Set):
+                        item = str
+                    kwargs["type"] = item
 
                 parser.add_argument(*names, **kwargs)
 

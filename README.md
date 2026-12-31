@@ -130,6 +130,10 @@ Find some examples [here](./examples/).
     config-file path before any bare `--flag` (a bare flag would otherwise try to consume the
     path as its value, and fail loudly).
 
+    The options of a field follow its shape, however the annotation spells it: a nested config
+    has dotted options, a list, set or tuple takes any number of values (`--sizes 1 2 3`), a
+    mapping takes one YAML value (`--options '{a: 1}'`), and `X | None` takes the options of `X`.
+
     Only what you type is passed on. Options are merged, key by key, into the config file (if
     one is given), and pydantic resolves every field that neither sets. A field that is set,
     even in part, no longer falls back to its default: with `options: dict = {"a": 1, "b": 2}`,

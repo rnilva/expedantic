@@ -1,6 +1,7 @@
 import argparse
 import inspect
-from typing import Any, Type, get_origin, get_args, Sequence
+from types import NoneType, UnionType
+from typing import Any, Type, Union, get_origin, get_args, Sequence
 
 from pydantic import BaseModel, TypeAdapter
 from pydantic.fields import FieldInfo
@@ -211,12 +212,35 @@ def is_base_model(tp) -> bool:
     return isinstance(tp, type) and not get_origin(tp) and issubclass(tp, BaseModel)
 
 
+def strip_optional(tp):
+    """`X | None` -> `X`; any other annotation is returned as it is."""
+    if get_origin(tp) in (Union, UnionType):
+        args = [arg for arg in get_args(tp) if arg is not NoneType]
+        if len(args) == 1:
+            return args[0]
+    return tp
+
+
+def is_container(tp, *kinds: type) -> bool:
+    """Whether the annotation `tp`, bare or parametrised, is a container of one of `kinds`.
+
+    Text is not a container: `str` and `bytes` are sequences only by accident.
+    """
+    tp = get_origin(tp) or tp
+    return (
+        isinstance(tp, type)
+        and issubclass(tp, kinds)
+        and not issubclass(tp, (str, bytes, bytearray))
+    )
+
+
 class ArgumentParser(argparse.ArgumentParser):
     def _get_value(self, action, arg_string):
         try:
             return super()._get_value(action, arg_string)
-        except (argparse.ArgumentError, TypeError, ValueError):
-            # Return the original string if type conversion fails
+        except Exception:
+            # Return the original string if type conversion fails, whatever the
+            # converter raised: pydantic reports the value that does not fit.
             return arg_string
 
     def _check_value(self, action, value):
