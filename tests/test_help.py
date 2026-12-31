@@ -62,6 +62,12 @@ class Factories(ConfigBase):
     token: str = Field(default_factory=lambda: {}["TOKEN"])
 
 
+class Shared(ConfigBase):
+    # with `sep="_"`, each name begins with the other name and the separator
+    batch_size: int = 512
+    batch: int = 1
+
+
 class Guarded(ConfigBase):
     # a default that cannot be copied
     guard: object = threading.Lock()
@@ -121,6 +127,11 @@ class TestHelp(unittest.TestCase):
         text = render(Nested, sep="/", skip_parent_key=True)
         self.assertIn("│└── optim ", row(text, " /optim"))
         self.assertIn("│    └── lr ", row(text, "   /lr"))
+
+    def test_separator_inside_a_name_loses_no_option(self):
+        text = render(Shared, sep="_")
+        self.assertIn(" 512 ", row(text, "--batch_size"))
+        self.assertIn(" 1 ", row(text, "--batch"))
 
     def test_container_items_are_not_options(self):
         for sep in (".", "/"):

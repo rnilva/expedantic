@@ -23,6 +23,7 @@ def create_aligned_tree_and_table(
     # Create tree
     root = Tree("")
     field_map = {}  # Map of paths to tree nodes
+    path_line: dict[str, int] = {}  # The line each path is drawn on
 
     # First pass: create tree structure and track line numbers
     line_to_field: dict[int, tuple[str, FieldInfo]] = (
@@ -46,7 +47,12 @@ def create_aligned_tree_and_table(
 
                 node = current.add(label)
                 field_map[path] = node
+                path_line[path] = current_line
                 current_line += 1
+            elif i == len(parts) - 1:
+                # the line is there already, drawn for a longer name that begins with
+                # this one and the separator: it is this field's line
+                line_to_field.setdefault(path_line[path], (key, field))
             current = field_map[path]
 
     has_desc = any(f.description for f in fields.values())
