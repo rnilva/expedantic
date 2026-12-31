@@ -13,9 +13,13 @@ python -m pip install --editable ".[dataframe]" pytest numpy
 python -m pytest -q
 ```
 
-CI covers Python 3.10 to 3.14, always with the newest dependencies. For a change that leans on
-typing or on pydantic internals, run the suite once against the oldest supported pair as well
-(Python 3.10 with `pydantic==2.10.5`): the two have disagreed before.
+CI covers Python 3.10 to 3.14 with the newest dependencies, and the oldest supported pair as
+well: in its Python 3.10 job, `tests/test_minimum_dependencies.py` builds a second environment
+with every dependency at its lower bound in `pyproject.toml` (`pydantic==2.10.5` and so on)
+and runs the suite there, because the two have disagreed before. Everywhere else that test is
+skipped. To run it yourself, use Python 3.10 and set `EXPEDANTIC_TEST_MINIMUM=1`: it needs
+network access, and on Python 3.14 the lower bounds cannot be installed. A dependency you add
+needs a lower bound.
 
 ## Design rules
 
