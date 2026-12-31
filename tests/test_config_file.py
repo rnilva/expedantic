@@ -1,10 +1,14 @@
 import io
+import math
 import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 from unittest import mock
+
+import pydantic
 
 from expedantic import ConfigBase
 
@@ -126,3 +130,72 @@ class TestConfigFile(unittest.TestCase):
             self.skipTest("no symbolic links here")
         self.assertEqual(self.load(link).name, "next to the file")
 
+
+class TestSaveAndLoad(unittest.TestCase):
+    """What `save_as_yaml` writes of these, `load_from_yaml` takes back."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "config.yaml"
+
+    def saved_and_loaded(self, cfg: ConfigBase) -> ConfigBase:
+        cfg.save_as_yaml(self.path)
+        return type(cfg).load_from_yaml(
+            self.path, diff_print_mode="none", print_config=False
+        )
+
+    def test_computed_field_is_not_written(self):
+        class Inner(ConfigBase):
+            width: int = 2
+
+            @pydantic.computed_field
+            @property
+            def area(self) -> int:
+                return self.width**2
+
+        class Cfg(ConfigBase):
+            inner: Inner = Inner()
+            steps: int = 3
+
+            @pydantic.computed_field
+            @property
+            def total(self) -> int:
+                return self.steps * self.inner.area
+
+        cfg = Cfg(steps=5)
+        loaded = self.saved_and_loaded(cfg)
+        self.assertEqual((loaded, loaded.total), (cfg, 20))
+        self.assertEqual(self.path.read_text(), "inner:\n  width: 2\nsteps: 5\n")
+
+        # it is written when asked for, for a reader that is not `load_from_yaml`
+        cfg.save_as_yaml(self.path, round_trip=False)
+        self.assertIn("total: 20", self.path.read_text())
+
+    def test_json_field_is_written_as_the_text_it_takes(self):
+        class Cfg(ConfigBase):
+            ids: pydantic.Json[list[int]] = "[1, 2]"
+
+        self.assertEqual(self.saved_and_loaded(Cfg()).ids, [1, 2])
+
+    def test_inf_and_nan_are_written_as_they_are(self):
+        class Cfg(ConfigBase):
+            low: float = -math.inf
+            high: float | None = math.inf  # `null` was read back as None, without a word
+            bounds: list[float] = [0.5, math.inf]
+            loose: dict[str, Any] = {"a": math.inf}
+
+        self.assertEqual(self.saved_and_loaded(Cfg()), Cfg())
+        self.assertIn("low: -.inf\nhigh: .inf\n", self.path.read_text())
+
+        class Nan(ConfigBase):
+            x: float = math.nan
+
+        self.assertTrue(math.isnan(self.saved_and_loaded(Nan()).x))
+
+        # the JSON that the file is made from says the same
+        self.assertEqual(Cfg.model_validate_json(Cfg().model_dump_json()), Cfg())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -52,6 +52,7 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         extra="forbid",
         protected_namespaces=("model_", "expedantic_"),
         validate_default=True,  # a default is held to its annotation like any other value
+        ser_json_inf_nan="constants",  # `inf` and `nan` are written as they are, not as `null`
     )
 
     _mutually_exclusive_sets: list[set[str]] = []
@@ -151,13 +152,16 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
             An instance of ruamel.yaml.YAML (or a subclass) to use as the writer.
             The above options will be set on it, if given.
         json_kwargs : Any
-            Keyword arguments to pass `model.json()`.
+            Keyword arguments to pass `model.model_dump_json()`. `round_trip` is True unless
+            it is given: the file holds what `load_from_yaml` takes, which a computed field
+            is not.
 
         Notes
         -----
         This currently uses JSON dumping as an intermediary.
         This means that you can use `json_encoders` in your model.
         """
+        json_kwargs.setdefault("round_trip", True)
         pydantic_yaml.to_yaml_file(
             file,
             self,
