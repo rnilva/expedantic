@@ -1,6 +1,7 @@
 import argparse
 import dataclasses
 import json
+import sys
 
 from abc import ABC
 from collections.abc import Mapping, Sequence, Set
@@ -27,6 +28,23 @@ from . import utils, printers
 
 
 DIFF_PRINT_MODE = Literal["none", "tree", "tree_dim", "tree_skip"]
+
+
+def _read_config_file(path: Path) -> Any:
+    """What a config file holds, which for an empty one is no settings at all: `{}`.
+
+    A file that cannot be opened is an `OSError`, for the caller. A file that the loader
+    cannot make a value of, whatever stops it, ends the program with one message: the path,
+    and what the loader said, which of a syntax error is the line and the column.
+    """
+    try:
+        with open(path, "r") as f:
+            content = YAML().load(f)
+    except OSError:
+        raise
+    except Exception as e:
+        sys.exit(f"Cannot read the config file {path}:\n{type(e).__name__}: {e}")
+    return {} if content is None else content
 
 
 class ConfigBase(pydantic.BaseModel, Mapping, ABC):
@@ -166,9 +184,11 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         diff_print_mode: DIFF_PRINT_MODE = "tree",
         print_config: bool = True,
     ):
-        path = Path(path)
+        # the path is resolved, as it always was here: an `!include` is looked up next to
+        # the file itself, also when the path is a link to it
+        content = _read_config_file(Path(path).resolve())
         try:
-            instance = pydantic_yaml.parse_yaml_file_as(cls, path)
+            instance = cls.model_validate(content)
         except pydantic.ValidationError as e:
             printers.print_validation_errors(cls, e)
             exit(1)
@@ -298,9 +318,17 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         del parsed_dict["help"]
 
         if require_default_file:
-            with open(parsed_dict["_config_file_path"], "r") as f:
-                file_dict = YAML().load(f) or {}  # empty / comments-only file = no overrides
-            del parsed_dict["_config_file_path"]
+            path = parsed_dict.pop("_config_file_path")
+            try:
+                file_dict = _read_config_file(path)
+            except OSError as e:
+                parser.error(f"cannot read the config file: {e}")
+            if not isinstance(file_dict, dict):
+                # the options are merged into the file key by key
+                sys.exit(
+                    f"The top level of the config file {path} has to be a mapping: "
+                    f"it is of type {type(file_dict).__name__}."
+                )
         else:
             file_dict = {}
 
