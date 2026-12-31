@@ -1,5 +1,4 @@
 import argparse
-import inspect
 import json
 
 from abc import ABC
@@ -230,7 +229,7 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
 
         def _parse_params(
             parser: argparse.ArgumentParser,
-            cls: Type[ConfigBase],
+            cls: Type[pydantic.BaseModel],
             parent_key: str = "",
             sep=sep,
         ):
@@ -242,7 +241,7 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                 assert tp is not None
                 origin = get_origin(tp)
 
-                if not origin and inspect.isclass(tp) and issubclass(tp, ConfigBase):
+                if utils.is_base_model(tp):
                     if field_info.is_required():
                         sections.append(name)
                     _parse_params(parser, tp, name, sep)

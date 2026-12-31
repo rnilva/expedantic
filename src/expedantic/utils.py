@@ -112,7 +112,7 @@ def get_default_dict(model: type[BaseModel], not_provided_value=None):
         # a default computed from the other fields is not known until they are
         if field_info.is_required() or field_info.default_factory_takes_validated_data:
             tp = field_info.annotation
-            if inspect.isclass(tp) and issubclass(tp, BaseModel):
+            if is_base_model(tp):
                 value = get_default_dict(tp, not_provided_value)
             else:
                 value = not_provided_value
@@ -178,24 +178,12 @@ def get_field_info(
         # Get the field type
         field_type = field.annotation
 
-        # Handle Optional/Union types
-        origin = get_origin(field_type)
-        if origin is not None:
-            args = get_args(field_type)
-            # Look for BaseModel in Union types
-            field_type = next(
-                (
-                    arg
-                    for arg in args
-                    if isinstance(arg, type)
-                    and not get_origin(arg)
-                    and issubclass(arg, BaseModel)
-                ),
-                None,
-            )
+        # Handle Optional/Union types: look for the first BaseModel among them
+        if get_origin(field_type) is not None:
+            field_type = next(filter(is_base_model, get_args(field_type)), None)
 
         # Recursively process nested BaseModels
-        if isinstance(field_type, type) and issubclass(field_type, BaseModel):
+        if is_base_model(field_type):
             nested_fields = get_field_info(
                 field_type,
                 prefix=f"{full_path}{sep}",
@@ -206,7 +194,12 @@ def get_field_info(
     return result
 
 
-def is_base_model(tp):
+def is_base_model(tp) -> bool:
+    """The one test for "this annotation is a nested model".
+
+    A parametrised generic such as `list[int]` passes for a class on Python 3.10, where
+    `issubclass` then raises under pydantic < 2.11, hence the origin check.
+    """
     return isinstance(tp, type) and not get_origin(tp) and issubclass(tp, BaseModel)
 
 

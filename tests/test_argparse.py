@@ -112,6 +112,28 @@ class TestDefaults(unittest.TestCase):
 
         self.assertEqual(self.parse(Cfg, "--plain.k", "5").plain.k, 5)
 
+    def test_nested_pydantic_model_has_its_own_options(self):
+        class Plain(pydantic.BaseModel):
+            nums: list[int] = []
+            flag: bool = True
+
+        class Cfg(ConfigBase):
+            plain: Plain = Plain()
+            needed: Plain
+
+        cfg = self.parse(Cfg, "--plain.nums", "1", "2", "--no-plain.flag")
+        self.assertEqual(cfg.plain, Plain(nums=[1, 2], flag=False))
+        self.assertEqual(cfg.needed, Plain())
+
+    def test_required_parametrised_field(self):
+        # the diff baseline crashed here on Python 3.10 with pydantic < 2.11
+        class Cfg(ConfigBase):
+            sizes: list[int]
+            table: dict[str, int]
+
+        cfg = self.parse(Cfg, "--sizes", "1", "2", "--table", "{a: 1}")
+        self.assertEqual((cfg.sizes, cfg.table), ([1, 2], {"a": 1}))
+
     def test_required_nested_config_is_implied(self):
         class Mid(ConfigBase):
             leaf: Leaf
