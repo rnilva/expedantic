@@ -1,4 +1,5 @@
 import io
+import threading
 import unittest
 from collections.abc import Sequence
 from typing import Optional
@@ -58,6 +59,11 @@ class Factories(ConfigBase):
     tags: list[str] = Field(default_factory=list)
     ports: list[int] = Field(default_factory=lambda: [80, 443])
     label: str = Field(default_factory=lambda data: data["name"].upper())
+
+
+class Guarded(ConfigBase):
+    # a default that cannot be copied
+    guard: object = threading.Lock()
 
 
 def render(model, **kwargs) -> str:
@@ -144,6 +150,10 @@ class TestHelp(unittest.TestCase):
         self.assertIn(" [80, 443] ", row(text, "--ports"))
         # a factory that takes the other fields has no value before they are known
         self.assertIn(" <factory> ", row(text, "--label"))
+
+    def test_plain_default_is_printed_as_it_is(self):
+        # printing a default takes no copy of it
+        self.assertIn("lock", row(render(Guarded), "--guard"))
 
 
 if __name__ == "__main__":
