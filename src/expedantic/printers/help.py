@@ -65,7 +65,7 @@ def create_aligned_tree_and_table(
         if line in line_to_field:
             key, field = line_to_field[line]
             # Style field name based on required status
-            name_style = "bold magenta" if field.is_required else "magenta"
+            name_style = "bold magenta" if field.is_required() else "magenta"
             if skip_parent_key:
                 keys = key.split(sep)
                 key_str = (
