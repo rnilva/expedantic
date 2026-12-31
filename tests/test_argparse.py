@@ -1,10 +1,11 @@
+import dataclasses
 import enum
 import unittest
 import argparse
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Annotated, Any, Generic, Literal, NamedTuple, Optional, TypeVar
 
 import pydantic
 from typing_extensions import TypedDict
@@ -68,6 +69,9 @@ class TestArgParse(unittest.TestCase):
 
         config = Options.parse_args(args=["--options", "{count: 2}"])
         self.assertEqual(config.options, {"count": 2})
+
+
+T = TypeVar("T")
 
 
 class Node(ConfigBase):
@@ -138,6 +142,65 @@ class TestShapes(unittest.TestCase):
         self.assertEqual(cfg.flags, [False, True])  # bool("false") is True
         with self.assertRaises(SystemExit):  # list("12") is ["1", "2"]
             self.parse(Cfg, "--grid", "12")
+
+    def test_token_is_converted_only_by_a_class_that_reads_one(self):
+        class Plain(pydantic.BaseModel):
+            mixed: list[int | str] = []
+
+        class Cfg(ConfigBase, Generic[T]):
+            ids: list[int | None] | None = None
+            mixed: Sequence[int | str] = ()
+            pair: tuple[float, str] = (1.0, "a")
+            anything: T | None = None
+            plain: Plain = Plain()
+
+        self.assertEqual(self.parse(Cfg), Cfg())  # a union or a type variable is not callable
+        cfg = self.parse(
+            Cfg,
+            *("--ids", "1", "2", "--mixed", "1", "a", "--pair", "2.5", "007"),
+            *("--anything", "x", "--plain.mixed", "b"),
+        )
+        self.assertEqual(cfg.ids, [1, 2])
+        self.assertEqual(list(cfg.mixed), ["1", "a"])
+        self.assertEqual(cfg.pair, (2.5, "007"))  # float("007") is 7.0
+        self.assertEqual((cfg.anything, cfg.plain.mixed), ("x", ["b"]))
+
+    def test_metadata_does_not_change_the_shape(self):
+        class Cfg(ConfigBase):
+            flag: Optional[Annotated[bool, Field(description="a flag")]] = None
+            strict: pydantic.StrictBool | None = None
+            nums: Optional[Annotated[list[int], Field(min_length=1)]] = None
+
+        self.assertIs(self.parse(Cfg, "--flag", "false").flag, False)
+        self.assertIs(self.parse(Cfg, "--strict", "false").strict, False)
+        self.assertEqual(self.parse(Cfg, "--nums", "1", "2").nums, [1, 2])
+        with self.assertRaises(SystemExit):  # and pydantic still applies it
+            self.parse(Cfg, "--nums")
+
+    def test_dataclass_is_one_yaml_value(self):
+        @dataclasses.dataclass
+        class Opt:
+            lr: float = 0.1
+            wd: float = 0.0
+
+        class Cfg(ConfigBase):
+            opt: Opt | None = None
+            opts: list[Opt] = []
+            kind: type = int
+
+        self.assertEqual(self.parse(Cfg, "--opt", "{lr: 0.5}").opt, Opt(lr=0.5))
+        # Opt("0.5") is Opt(lr="0.5"), and type("x") is str
+        for args in (["--opt", "0.5"], ["--opts", "0.5"], ["--kind", "x"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.parse(Cfg, *args)
+
+    def test_json_field_takes_text(self):
+        class Cfg(ConfigBase):
+            ids: pydantic.Json[list[int]] = "[]"
+            table: pydantic.Json[dict[str, int]] | None = None
+
+        cfg = self.parse(Cfg, "--ids", "[1, 2]", "--table", '{"a": 1}')
+        self.assertEqual((cfg.ids, cfg.table), ([1, 2], {"a": 1}))
 
     def test_value_that_cannot_be_read_is_a_validation_error(self):
         class Cfg(ConfigBase):

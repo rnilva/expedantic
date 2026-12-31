@@ -25,9 +25,9 @@ typing or on pydantic internals, run the suite once against the oldest supported
 - **Handle the kind, not the spelling.** `list`, `list[int]`, `Sequence[int]` and
   `list[int] | None` are one shape. A fix that names one spelling leaves the others broken.
 - **One reading of the schema.** Before you loop over `model_fields` or walk a nested dict,
-  look in `src/expedantic/utils.py`. What an annotation is (`is_base_model`, `strip_optional`,
-  `is_container`) and how layers merge (`update_recursively`, `compose_layers`) are answered
-  there once. Extend those rather than add a variant beside them.
+  look in `src/expedantic/utils.py`. What an annotation is (`is_base_model`, `unwrap`,
+  `is_container`, `token_type`) and how layers merge (`update_recursively`, `compose_layers`)
+  are answered there once. Extend those rather than add a variant beside them.
 - **New names have to earn their place.** A new option, keyword or public function needs two
   uses in this repository that nothing existing can express.
 

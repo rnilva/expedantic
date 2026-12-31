@@ -132,7 +132,8 @@ Find some examples [here](./examples/).
 
     The options of a field follow its shape, however the annotation spells it: a nested config
     has dotted options, a list, set or tuple takes any number of values (`--sizes 1 2 3`), a
-    mapping takes one YAML value (`--options '{a: 1}'`), and `X | None` takes the options of `X`.
+    mapping or a dataclass takes one YAML value (`--options '{a: 1}'`), and `X | None` takes
+    the options of `X`.
 
     Only what you type is passed on. Options are merged, key by key, into the config file (if
     one is given), and pydantic resolves every field that neither sets. A field that is set,

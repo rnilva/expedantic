@@ -1,9 +1,11 @@
 import argparse
 import inspect
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import is_dataclass
 from types import NoneType, UnionType
-from typing import Any, Type, Union, get_origin, get_args, Sequence
+from typing import Annotated, Any, Type, Union, get_origin, get_args
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, Json, TypeAdapter
 from pydantic.fields import FieldInfo
 from tap.utils import type_to_str, get_literals
 
@@ -217,13 +219,24 @@ def is_base_model(tp) -> bool:
     return isinstance(tp, type) and not get_origin(tp) and issubclass(tp, BaseModel)
 
 
-def strip_optional(tp):
-    """`X | None` -> `X`; any other annotation is returned as it is."""
-    if get_origin(tp) in (Union, UnionType):
-        args = [arg for arg in get_args(tp) if arg is not NoneType]
-        if len(args) == 1:
-            return args[0]
-    return tp
+def unwrap(tp, *metadata):
+    """The annotation that shapes an option: `X` for `X | None` and for `Annotated[X, ...]`.
+
+    pydantic keeps the metadata of a field apart from its annotation: pass it along. A value
+    that pydantic reads from JSON text (`Json[X]`) is `str`, whatever `X` is.
+    """
+    while not any(m is Json or isinstance(m, Json) for m in metadata):
+        origin = get_origin(tp)
+        if origin is Annotated:
+            tp, *metadata = get_args(tp)
+        elif origin in (Union, UnionType):
+            args = [arg for arg in get_args(tp) if arg is not NoneType]
+            if len(args) != 1:
+                return tp
+            tp, metadata = args[0], ()
+        else:
+            return tp
+    return str
 
 
 def is_container(tp, *kinds: type) -> bool:
@@ -237,6 +250,26 @@ def is_container(tp, *kinds: type) -> bool:
         and issubclass(tp, kinds)
         and not issubclass(tp, (str, bytes, bytearray))
     )
+
+
+def token_type(tp):
+    """What argparse may call on one token of an option annotated `tp`.
+
+    A class is used only when its constructor reads text. `bool("false")` is True,
+    `type("x")` is `str`, `list("ab")` is `["a", "b"]` and a dataclass takes the token for
+    its first field: those, and whatever is not a plain class (a union, a type variable),
+    stay text for pydantic.
+    """
+    tp = unwrap(tp)
+    if (
+        any(tp is cls for cls in (Any, bool, type))
+        or not isinstance(tp, type)
+        or get_origin(tp)
+        or is_container(tp, Mapping, Sequence, Set)
+        or is_dataclass(tp)
+    ):
+        return str
+    return tp
 
 
 class ArgumentParser(argparse.ArgumentParser):

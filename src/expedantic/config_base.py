@@ -1,18 +1,17 @@
 import argparse
+import dataclasses
 import json
 
 from abc import ABC
 from collections.abc import Mapping, Sequence, Set
 from io import IOBase
 from pathlib import Path
-from types import UnionType
 from typing import (
     Any,
     Callable,
     ClassVar,
     Type,
     Literal,
-    Union,
     get_origin,
     get_args,
 )
@@ -240,7 +239,7 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
 
                 assert field_info.annotation is not None
                 # `X | None` takes the options of X: pydantic validates the whole annotation
-                tp = utils.strip_optional(field_info.annotation)
+                tp = utils.unwrap(field_info.annotation, *field_info.metadata)
                 origin = get_origin(tp)
 
                 # A config that contains itself is expanded once. Options below that are not
@@ -256,13 +255,11 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
 
                 names = [f"--{name}"]
                 kwargs = {}
-                kwargs["type"] = tp
+                kwargs["type"] = utils.token_type(tp)
                 # argparse only reports what was typed: pydantic owns the defaults
                 kwargs["default"] = utils._NOT_PROVIDED
 
-                if tp is Any:
-                    kwargs["type"] = str
-                elif tp is bool:
+                if tp is bool:
                     kwargs["action"] = utils.FlexibleBooleanAction
                 elif origin is Literal:
                     try:
@@ -272,21 +269,20 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                     except argparse.ArgumentTypeError:
                         # literals tap cannot spell, e.g. enum members
                         kwargs["type"] = str
-                elif origin in {UnionType, Union}:
-                    kwargs["type"] = (
-                        str  # Try to solve union types via pydantic internal.
-                    )
-                elif utils.is_container(tp, Mapping) or utils.is_base_model(tp):
-                    # a mapping, or a config that is not expanded, is one YAML value
+                elif (
+                    utils.is_container(tp, Mapping)
+                    or utils.is_base_model(tp)
+                    or dataclasses.is_dataclass(tp)
+                ):
+                    # a mapping, or a value with named fields that is not expanded,
+                    # is one YAML value
                     kwargs["type"] = YAML().load
                 elif utils.is_container(tp, Sequence, Set):
                     kwargs["nargs"] = "*"
-                    item = next(iter(get_args(tp)), str)
-                    # A constructor would misread a token: bool("false") is True
-                    # and list("ab") is ["a", "b"]. pydantic converts those.
-                    if item is bool or utils.is_container(item, Mapping, Sequence, Set):
-                        item = str
-                    kwargs["type"] = item
+                    args = get_args(tp)
+                    # every token is converted alike: as an item, when the items share a type
+                    same = args and all(arg in (args[0], ...) for arg in args)
+                    kwargs["type"] = utils.token_type(args[0] if same else str)
 
                 parser.add_argument(*names, **kwargs)
 
