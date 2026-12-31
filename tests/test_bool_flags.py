@@ -32,6 +32,11 @@ class TestFlexibleBooleans(unittest.TestCase):
         self.assertFalse(self.parse(["--inner.cold", "no"]).inner.cold)
         self.assertTrue(self.parse(["--verbose", "yes"]).verbose)
 
+    def test_on_and_off(self):
+        # every word pydantic reads as a boolean, so that `bool | None` loses none
+        self.assertTrue(self.parse(["--verbose", "on"]).verbose)
+        self.assertFalse(self.parse(["--inner.cold", "OFF"]).inner.cold)
+
     def test_equals_form(self):
         self.assertFalse(self.parse(["--inner.cold=false"]).inner.cold)
         self.assertTrue(self.parse(["--verbose=true"]).verbose)

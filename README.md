@@ -125,7 +125,7 @@ Find some examples [here](./examples/).
     ```
 
     Boolean fields accept every conventional spelling: `--flag` (true), `--no-flag` (false),
-    `--flag true|false|1|0|yes|no` (and `t/f/y/n`), and `--flag=false`. An unrecognised value
+    `--flag true|false|1|0|yes|no|on|off` (and `t/f/y/n`), and `--flag=false`. An unrecognised value
     fails with a message naming the accepted forms. With `require_default_file=True`, put the
     config-file path before any bare `--flag` (a bare flag would otherwise try to consume the
     path as its value, and fail loudly).

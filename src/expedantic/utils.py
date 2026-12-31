@@ -59,13 +59,14 @@ def compose_layers(base: dict[str, Any], layer: dict[str, Any]) -> dict[str, Any
 class FlexibleBooleanAction(argparse.Action):
     """Boolean flag that accepts every conventional spelling.
 
-    Supported forms: `--flag` (True), `--no-flag` (False), `--flag true|false|1|0|yes|no|t|f|y|n`
-    (case-insensitive), and `--flag=VALUE`. An unrecognised value raises a parser error naming the
+    Supported forms: `--flag` (True), `--no-flag` (False), `--flag=VALUE` and `--flag VALUE`,
+    where VALUE is a word pydantic reads as a boolean: `true|false|1|0|yes|no|on|off|t|f|y|n`
+    (case-insensitive). An unrecognised value raises a parser error naming the
     accepted spellings instead of argparse's opaque "unrecognized arguments".
     """
 
-    _TRUE = {"true", "1", "yes", "t", "y"}
-    _FALSE = {"false", "0", "no", "f", "n"}
+    _TRUE = {"true", "1", "yes", "on", "t", "y"}
+    _FALSE = {"false", "0", "no", "off", "f", "n"}
 
     def __init__(self, option_strings, dest, default=None, required=False, help=None, **kwargs):
         kwargs.pop("type", None)  # parity with BooleanOptionalAction: type is implied
@@ -94,7 +95,8 @@ class FlexibleBooleanAction(argparse.Action):
         else:
             parser.error(
                 f"{option_string}: expected a boolean "
-                f"(true/false, 1/0, yes/no — or use --no-{(option_string or '--')[2:]}), got {values!r}"
+                f"(true/false, 1/0, yes/no, on/off — or use --no-{(option_string or '--')[2:]}), "
+                f"got {values!r}"
             )
 
 
