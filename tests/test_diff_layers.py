@@ -115,6 +115,7 @@ class TestLayeredParse(unittest.TestCase):
         f = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
         f.write(content)
         f.close()
+        self.addCleanup(Path(f.name).unlink, missing_ok=True)
         return Path(f.name)
 
     def test_file_plus_cli_values(self):
