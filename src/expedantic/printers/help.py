@@ -86,8 +86,12 @@ def create_aligned_tree_and_table(
             else:
                 if field.is_required():
                     status = Text("Required", style="yellow bold")
+                elif field.default_factory_takes_validated_data:
+                    # computed from the other fields: there is no value to show yet
+                    status = Text("<factory>", style="yellow")
                 else:
-                    status = Text(f"{field.default}", style="yellow")
+                    default = field.get_default(call_default_factory=True)
+                    status = Text(f"{default}", style="yellow")
 
             rows = [field_name, status, type_text]
             if has_desc:
