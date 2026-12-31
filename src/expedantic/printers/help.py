@@ -18,8 +18,8 @@ from .. import utils
 
 def create_aligned_tree_and_table(
     title: str, fields: dict[str, FieldInfo], sep=".", skip_parent_key: bool = False
-) -> tuple[Tree, Table]:
-    """Create a tree and table with aligned rows."""
+) -> tuple[Tree, Table, dict[str, list[Text]]]:
+    """Create a tree and table with aligned rows, and what the table cuts short."""
     # Create tree
     root = Tree("")
     field_map = {}  # Map of paths to tree nodes
@@ -66,6 +66,8 @@ def create_aligned_tree_and_table(
         table.add_column(
             "Description", style="white", max_width=30 if has_desc else 60, no_wrap=True
         )
+    # What the table has no room for is given whole in Extras: the cells of each column
+    whole: dict[str, list[Text]] = {"Field": [], "Type": [], "Description": []}
 
     # Second pass: add aligned table rows
     for line in range(current_line):
@@ -112,22 +114,27 @@ def create_aligned_tree_and_table(
 
             # Add row with field information
             table.add_row(*rows)
+            # A cell that is wider than its column is cut short
+            cells = [type_text, Text(field.description or "")]
+            if any(
+                cell.cell_len > column.max_width
+                for cell, column in zip(cells, table.columns[2:])
+            ):
+                row = [Text(f"--{key}", style="magenta"), *cells]
+                for listed, cell in zip(whole.values(), row):
+                    listed.append(cell)
         else:
             # Add empty row to maintain alignment
             rows = [None] * (4 if has_desc else 3)
             table.add_row(*rows)
 
-    return Group(Text(title, style="bold"), *root.children), table
+    return Group(Text(title, style="bold"), *root.children), table, whole
 
 
-def create_extra(fields: dict[str, FieldInfo]):
-    table = Table("Field", "Type", "Description", box=None)
-    for k, f in fields.items():
-        text = format_type(f.annotation)
-        desc = Text(f.description if f.description is not None else "")
-        if text.cell_len + desc.cell_len <= 60:
-            continue
-        table.add_row(Text(f"--{k}", style="magenta"), text, desc)
+def create_extra(columns: dict[str, list[Text]]):
+    table = Table(*columns, box=None)
+    for row in zip(*columns.values()):
+        table.add_row(*row)
 
     return Panel(table, title="Extras", border_style="blue")
 
@@ -186,7 +193,7 @@ def print_help(
         for key, field in fields.items()
         if not key.startswith(containers)
     }
-    tree, table = create_aligned_tree_and_table(
+    tree, table, whole = create_aligned_tree_and_table(
         model_class.__name__, fields, sep=sep, skip_parent_key=skip_parent_key
     )
 
@@ -198,5 +205,5 @@ def print_help(
     console.print(columns)
 
     if extra_panel:
-        extra_panel = create_extra(fields)
+        extra_panel = create_extra(whole)
         console.print(extra_panel)

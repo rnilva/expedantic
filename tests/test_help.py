@@ -2,7 +2,7 @@ import io
 import threading
 import unittest
 from collections.abc import Sequence
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import ValidationError
 from rich.console import Console
@@ -74,6 +74,12 @@ class Hidden(ConfigBase):
     hidden_act: str = "relu"
 
 
+class Tuned(ConfigBase):
+    # each has a cell that is too long for the table, beside a short one
+    rate: float = Field(0.1, description="Step size of the optimiser, per batch")
+    optimiser: Literal["adam", "adamw", "sgd", "rmsprop", "adagrad"] = "adam"
+
+
 class Guarded(ConfigBase):
     # a default that cannot be copied
     guard: object = threading.Lock()
@@ -100,7 +106,7 @@ def row(text: str, option: str) -> str:
 
 class TestHelp(unittest.TestCase):
     def test_only_required_fields_are_bold(self):
-        _, table = create_aligned_tree_and_table(
+        _, table, _ = create_aligned_tree_and_table(
             "Required", utils.get_field_info(Required)
         )
         style = {cell.plain: cell.style for cell in table.columns[0].cells}
@@ -112,7 +118,7 @@ class TestHelp(unittest.TestCase):
         # and the table has a blank row beside it, with or without descriptions.
         for name in ("seed", "lr"):
             with self.subTest(field=name):
-                tree, table = create_aligned_tree_and_table(
+                tree, table, _ = create_aligned_tree_and_table(
                     "Config", {"group.child": Required.model_fields[name]}
                 )
                 self.assertEqual(lines(tree), ["Config", "group", "└── child"])
@@ -164,6 +170,15 @@ class TestHelp(unittest.TestCase):
         print_validation_errors(Network, caught.exception, console)
         self.assertIn("layers.0.units", console.file.getvalue())
         self.assertIn("neurons", console.file.getvalue())
+
+    def test_extras_has_what_the_table_cuts_short(self):
+        details, extras = render(Tuned).split("Extras")
+        self.assertIn("…", row(details, "--rate"))
+        self.assertIn("…", row(details, "--optimiser"))
+        self.assertIn("Step size of the optimiser, per batch", row(extras, "--rate"))
+        self.assertIn(
+            "[adam, adamw, sgd, rmsprop, adagrad]", row(extras, "--optimiser")
+        )
 
     def test_default_from_a_factory(self):
         text = render(Factories)
