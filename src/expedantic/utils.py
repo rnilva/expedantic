@@ -139,6 +139,7 @@ def get_field_info(
     prefix: str = "",
     sep=".",
     underscore_to_hyphen=False,
+    outer: tuple[type, ...] = (),
 ) -> dict[str, FieldInfo]:
     """
     Recursively extract FieldInfo from a Pydantic BaseModel class, including nested models.
@@ -146,6 +147,7 @@ def get_field_info(
     Args:
         model_cls: The Pydantic BaseModel class to inspect
         prefix: Current prefix for nested field names (used in recursion)
+        outer: The models being inspected around this one (used in recursion)
 
     Returns:
         A dictionary mapping field paths to their FieldInfo objects
@@ -170,6 +172,7 @@ def get_field_info(
         # }
     """
     result = {}
+    outer = (*outer, model_cls)
 
     # Get model's field definitions
     model_fields = model_cls.model_fields
@@ -191,12 +194,13 @@ def get_field_info(
         if get_origin(field_type) is not None:
             field_type = next(filter(is_base_model, get_args(field_type)), None)
 
-        # Recursively process nested BaseModels
-        if is_base_model(field_type):
+        # Recursively process nested BaseModels; one that contains itself is expanded once
+        if is_base_model(field_type) and field_type not in outer:
             nested_fields = get_field_info(
                 field_type,
                 prefix=f"{full_path}{sep}",
                 underscore_to_hyphen=underscore_to_hyphen,
+                outer=outer,
             )
             result.update(nested_fields)
 

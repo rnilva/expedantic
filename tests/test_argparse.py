@@ -163,6 +163,23 @@ class TestShapes(unittest.TestCase):
         self.assertEqual(cfg, Node(child=Node(name="a", child=Node(name="b"))))
         self.assertEqual(self.parse(Node, "--child", "{name: c}").child, Node(name="c"))
 
+    def test_help_and_errors_of_a_config_that_contains_itself(self):
+        class Tree(ConfigBase):
+            name: str = "root"
+            parent: Optional[Node] = None
+            children: list[Node] = []
+
+        for cls, args in [
+            (Node, ["--help"]),
+            (Tree, ["--help"]),
+            (Node, ["--child.nope", "1"]),
+            (Tree, ["--children", "x"]),
+        ]:
+            with self.subTest(cls=cls.__name__, args=args):
+                with self.assertRaises(SystemExit) as raised:
+                    self.parse(cls, *args)
+                self.assertEqual(raised.exception.code, args != ["--help"])
+
 
 class Leaf(ConfigBase):
     name: str = "leaf"
