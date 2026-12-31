@@ -1,8 +1,13 @@
+import importlib.util
 import io
+import sys
+import tempfile
 import threading
 import unittest
 from collections.abc import Sequence
-from typing import Literal, Optional
+from pathlib import Path
+from typing import Generic, Literal, Optional, TypeVar
+from unittest import mock
 
 from pydantic import ValidationError
 from rich.console import Console
@@ -139,6 +144,16 @@ class Counted(ConfigBase):
 class Guarded(ConfigBase):
     # a default that cannot be copied
     guard: object = threading.Lock()
+
+
+T = TypeVar("T")
+
+
+class Box(ConfigBase, Generic[T]):
+    """An item in [low, high], kept for h:m:s. See [/docs]."""
+
+    # the name of `Box[int]` and the docstring hold what rich reads as markup
+    item: T
 
 
 def render(model, width=200, **kwargs) -> str:
@@ -325,6 +340,48 @@ class TestHelp(unittest.TestCase):
     def test_plain_default_is_printed_as_it_is(self):
         # printing a default takes no copy of it
         self.assertIn("lock", row(render(Guarded), "--guard"))
+
+    def test_description_is_not_read_as_markup(self):
+        # rich reads a `str` as markup: a style to apply, a tag that closes nothing,
+        # the name of an emoji, a bracket that is escaped
+        for description in (
+            "values in [low, high] only",
+            "relative to [/data]",
+            "a duration, as h:m:s",
+            r"a pattern such as \[a-z]",
+        ):
+            with self.subTest(description=description):
+
+                class Described(ConfigBase):
+                    value: str = Field("x", description=description)
+
+                self.assertIn(f" {description} ", row(render(Described), "--value"))
+
+    def test_info_panel_is_not_read_as_markup(self):
+        text = render(Box[int], info_panel=True)
+        self.assertIn("─ Box[int] ─", text)
+        self.assertIn(" An item in [low, high], kept for h:m:s. See [/docs]. ", text)
+
+    def test_file_in_the_info_panel_is_not_read_as_markup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "[runs]" / "located.py"
+            path.parent.mkdir()
+            path.write_text(
+                "from expedantic import ConfigBase\n\n\n"
+                'class Located(ConfigBase):\n    """Defined on line 4."""\n'
+            )
+            spec = importlib.util.spec_from_file_location("located", path)
+            module = importlib.util.module_from_spec(spec)
+            # `inspect` finds the file of a class through the module of that name
+            with mock.patch.dict(sys.modules, located=module):
+                spec.loader.exec_module(module)
+                text = render(module.Located, info_panel=True)
+        self.assertIn(f" Defined in {path}:4 ", text)
+
+    def test_script_in_the_usage_is_not_read_as_markup(self):
+        for script in ("runs/[exp]/train.py", "runs/[/exp]/train.py", "h:m:s/train.py"):
+            with self.subTest(script=script), mock.patch.object(sys, "argv", [script]):
+                self.assertIn(f"\nUsage: {script} [OPTIONS]\n", render(Required))
 
 
 if __name__ == "__main__":

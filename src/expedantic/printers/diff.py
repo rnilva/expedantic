@@ -220,7 +220,7 @@ def print_tree_diff(
     """
     console = console or Console()
     if root_name is not None:
-        root = Tree(f"📦 {root_name}")
+        root = Tree(Text(f"📦 {root_name}"))
     else:
         root = None
 

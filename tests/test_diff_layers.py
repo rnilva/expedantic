@@ -5,10 +5,11 @@ from pathlib import Path
 from contextlib import redirect_stdout
 
 import pydantic
+from rich.console import Console
 from rich.text import Text
 
 from expedantic import ConfigBase, Field
-from expedantic.printers.diff import create_diff_tree
+from expedantic.printers.diff import create_diff_tree, print_tree_diff
 from expedantic.utils import compose_layers, get_default_dict, update_recursively
 
 
@@ -120,6 +121,15 @@ class TestDiffRendering(unittest.TestCase):
 
         (layers,) = create_diff_tree(old, old).children  # unchanged
         self.assertEqual(self.labels(layers.children[0]), ["units: 64"])
+
+    def test_root_name_is_not_read_as_markup(self):
+        # rich reads a `str` as markup: the name of a generic config holds a style to
+        # apply, and other text may hold a tag that closes nothing
+        for name in ("Box[int]", "runs/[/first]/config.yaml"):
+            with self.subTest(name=name):
+                console = Console(file=io.StringIO(), width=200, force_terminal=False)
+                print_tree_diff({}, {"seed": 1}, root_name=name, console=console)
+                self.assertIn(f"📦 {name} ", console.file.getvalue())
 
 
 class TestLayeredParse(unittest.TestCase):
