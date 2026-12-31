@@ -330,7 +330,8 @@ class ArgumentParser(argparse.ArgumentParser):
 
         # Make it accept any argument, once: an option may be typed again, and the last one wins
         for arg in dict.fromkeys(processed_unknown):
-            if arg.startswith("--"):
+            # dashes alone name no option: `--` is argparse's own end of the options
+            if arg.startswith("--") and arg.lstrip("-"):
                 name = arg[2:]  # strip off the --
                 unknown_parser.add_argument(
                     f"--{name}", type=str, nargs="?", const=True

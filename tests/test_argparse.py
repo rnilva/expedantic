@@ -1,9 +1,11 @@
 import dataclasses
 import enum
+import io
 import unittest
 import argparse
 import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import redirect_stderr
 from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, NamedTuple, Optional, TypeVar
 
@@ -223,6 +225,19 @@ class TestShapes(unittest.TestCase):
 
         cfg = self.parse(Cfg, "--options.a", "1", "--options.a=2")
         self.assertEqual(cfg.options, {"a": 2})  # as for a declared option
+
+    def test_dashes_alone_are_left_to_argparse(self):
+        class Cfg(ConfigBase):
+            k: int = 0
+
+        # what follows `--` is not an option, and a config takes nothing else
+        for args in (["--", "--k", "1"], ["--k", "1", "--"], ["---"]):
+            with self.subTest(args=args):
+                with self.assertRaises(SystemExit) as raised:
+                    with redirect_stderr(io.StringIO()) as printed:
+                        self.parse(Cfg, *args)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("unrecognized arguments", printed.getvalue())
 
     def test_literal_of_enum_members(self):
         class Color(enum.Enum):
