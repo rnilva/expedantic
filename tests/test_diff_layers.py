@@ -4,9 +4,9 @@ import tempfile
 from pathlib import Path
 from contextlib import redirect_stdout
 
-from expedantic import ConfigBase
+from expedantic import ConfigBase, Field
 from expedantic.printers.diff import create_diff_tree
-from expedantic.utils import compose_layers, update_recursively
+from expedantic.utils import compose_layers, get_default_dict, update_recursively
 
 
 class Config(ConfigBase):
@@ -40,6 +40,17 @@ class TestLayerComposition(unittest.TestCase):
         d = {"nested": {"x": 1}}
         update_recursively(d, {"nested": {"y": 2}})
         self.assertEqual(d, {"nested": {"x": 1, "y": 2}})
+
+
+class TestBaseline(unittest.TestCase):
+    def test_defaults_are_reported_as_model_dump_reports_them(self):
+        class Cfg(ConfigBase):
+            preset: Config.Train = Config.Train(lrm=0.25)  # not the class defaults
+            stack: list[Config.Train] = [Config.Train()]
+            made: list[int] = Field(default_factory=lambda: [1, 2])
+            secret: str = Field("hidden", exclude=True)
+
+        self.assertEqual(get_default_dict(Cfg), Cfg().model_dump())
 
 
 class TestDiffKeys(unittest.TestCase):
@@ -156,6 +167,22 @@ class TestLayeredParse(unittest.TestCase):
         self.assertIn("steps: 10 (Assigned)", file_diff)
         self.assertIn("Previous: 10", cli_diff)
         self.assertIn("Current: 20", cli_diff)
+
+    def test_file_stage_is_what_the_file_resolves_to(self):
+        class Tuned(ConfigBase):
+            options: dict[str, int] = {"a": 1, "b": 2}
+
+        path = self._yaml("options: {a: 5}\n")
+        self.addCleanup(path.unlink)
+        with redirect_stdout(io.StringIO()) as buf:
+            cfg = Tuned.parse_args(
+                require_default_file=True, args=[str(path)], print_config=False
+            )
+        # a field that is set replaces its default
+        self.assertEqual(cfg.options, {"a": 5})
+        file_diff, cli_diff = buf.getvalue().split("CLI overrides")
+        self.assertIn("b (removed)", file_diff)
+        self.assertNotIn("(removed)", cli_diff)  # nothing was typed
 
     def test_required_field_missing_from_file_still_prints(self):
         class Strict(ConfigBase):

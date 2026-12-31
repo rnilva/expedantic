@@ -374,11 +374,11 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
             cls.print_diff_to_default(final, diff_print_mode)
             return
         default_dict = utils.get_default_dict(cls, utils._NOT_PROVIDED)
-        base = utils.compose_layers(default_dict, file_layer)
-        try:  # normalize through the model so YAML-vs-coerced reprs don't show as spurious deltas
-            base = cls.model_validate(base).model_dump()
+        try:  # what the file alone resolves to, by pydantic's own rules
+            base = cls.model_validate(file_layer).model_dump()
         except pydantic.ValidationError:
-            pass  # required fields absent from the file: display the raw layers instead
+            # required fields absent from the file: display the raw layers instead
+            base = utils.compose_layers(default_dict, file_layer)
         dim_unchanged, skip_unchanged = (
             diff_print_mode == "tree_dim",
             diff_print_mode == "tree_skip",

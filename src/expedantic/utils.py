@@ -2,7 +2,7 @@ import argparse
 import inspect
 from typing import Any, Type, get_origin, get_args, Sequence
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from pydantic.fields import FieldInfo
 from tap.utils import type_to_str, get_literals
 
@@ -106,9 +106,19 @@ def flatten_dict(d: dict[str, Any], parent_key="", sep=".") -> dict[str, Any]:
     return dict(items)
 
 
+# How `model_dump()` reports a value, for defaults that never went through a model.
+_dump = TypeAdapter(Any).dump_python
+
+
 def get_default_dict(model: type[BaseModel], not_provided_value=None):
+    """The defaults of `model` as `model_dump()` would report them.
+
+    A required field is `not_provided_value`, or its own defaults when it is a nested model.
+    """
     result: dict[str, Any] = {}
     for name, field_info in model.model_fields.items():
+        if field_info.exclude:
+            continue
         # a default computed from the other fields is not known until they are
         if field_info.is_required() or field_info.default_factory_takes_validated_data:
             tp = field_info.annotation
@@ -117,9 +127,7 @@ def get_default_dict(model: type[BaseModel], not_provided_value=None):
             else:
                 value = not_provided_value
         else:
-            value = field_info.get_default(call_default_factory=True)
-            if isinstance(value, BaseModel):
-                value = get_default_dict(type(value), not_provided_value)
+            value = _dump(field_info.get_default(call_default_factory=True))
 
         result[name] = value
     return result
