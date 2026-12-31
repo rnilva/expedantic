@@ -50,12 +50,12 @@ def format_error_type(error_type: str) -> str:
 
 def get_field_context(
     loc: tuple, field_infos: dict[str, FieldInfo]
-) -> tuple[str, FieldInfo | None]:
+) -> tuple[Text, FieldInfo | None]:
     """Get field description and constraints for context."""
     field_path = ".".join(x for x in loc if not isinstance(x, int))
     field_info = field_infos.get(field_path)
     if not field_info:
-        return "", field_info
+        return Text(), field_info
 
     context = []
     if field_info.description:
@@ -81,7 +81,7 @@ def get_field_context(
     if rules:
         context.append("Validation rules: " + ", ".join(rules))
 
-    return "\n".join(context), field_info
+    return Text("\n".join(context)), field_info
 
 
 class TableConfig(TypedDict):
@@ -111,9 +111,10 @@ def create_table(
         field_path = ".".join(str(x) for x in error["loc"])
         context, field_info = contexts[i]
         type_ = format_type(field_info.annotation) if field_info is not None else "?"
-        row = [field_path, type_]
+        # a `Text` for what the model and the input say: rich reads a `str` as markup
+        row = [Text(field_path), type_]
         if table_config["include_msg"]:
-            row.append(error["msg"])
+            row.append(Text(error["msg"]))
         if has_context:
             row.append(context)
         table.add_row(*row)
@@ -145,7 +146,9 @@ def print_validation_errors(
         )
     }
 
-    main_tree = Tree(f"[bold red]Validation Errors for {model_cls.__name__}")
+    main_tree = Tree(
+        Text(f"Validation Errors for {model_cls.__name__}", style="bold red")
+    )
 
     field_infos = utils.get_field_info(model_cls)
 
@@ -183,14 +186,14 @@ def print_validation_errors(
                 if error_type == "extra_forbidden":
                     context = Text("Input=").append(f"{error['input']}", style="red")
                 other_table.add_row(
-                    field_path,
+                    Text(field_path),
                     (
                         format_type(field_info.annotation)
                         if field_info is not None
                         else ""
                     ),
-                    error_type,
-                    error["msg"],
+                    Text(error_type),
+                    Text(error["msg"]),
                     context,
                 )
 
