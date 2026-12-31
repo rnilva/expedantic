@@ -93,14 +93,27 @@ class Wordy(ConfigBase):
     epochs: int = Field(90, description="Passes over the data")
 
 
+class Stored(ConfigBase):
+    # words with no space to wrap at: a path, and an address in a description
+    seed: int = 0
+    checkpoint: str = "/data/runs/2026/resnet50/checkpoint.pt"
+
+
+class Linked(ConfigBase):
+    weights: str = Field(
+        "latest.pt",
+        description="See https://example.org/docs/reference/configuration/weights.html",
+    )
+
+
 class Guarded(ConfigBase):
     # a default that cannot be copied
     guard: object = threading.Lock()
 
 
-def render(model, **kwargs) -> str:
+def render(model, width=200, **kwargs) -> str:
     """The help of `model` as text."""
-    console = Console(file=io.StringIO(), width=200, force_terminal=False)
+    console = Console(file=io.StringIO(), width=width, force_terminal=False)
     print_help(model, console=console, **kwargs)
     return console.file.getvalue()
 
@@ -115,6 +128,15 @@ def lines(renderable) -> list[str]:
 def row(text: str, option: str) -> str:
     """The line of the help that describes `option`."""
     return next(line for line in text.splitlines() if f" {option} " in line)
+
+
+def column(text: str, header: str) -> str:
+    """What the table in `text` holds under `header`, the lines of a cell joined."""
+    top = next(line for line in text.splitlines() if f" {header} " in line)
+    start = top.index(header)
+    after = top[start + len(header) :].strip(" │")
+    end = top.index(after, start + len(header)) if after else len(top) - 1
+    return "".join(line[start:end].strip() for line in text.splitlines())
 
 
 class TestHelp(unittest.TestCase):
@@ -208,6 +230,15 @@ class TestHelp(unittest.TestCase):
         # a description is one line in the table, and as it is written in Extras
         self.assertIn(" fast: skip checks safe: run t… ", row(details, "--mode"))
         self.assertIn(" safe: run them all ", extras)
+
+    def test_word_without_room_is_folded_not_cut(self):
+        # the console is narrower than the table: its widest column gives way
+        details = render(Stored, width=50).split("Details")[1].split("Extras")[0]
+        self.assertIn(Stored().checkpoint, column(details, "Default"))
+        # Extras is where a row is whole, however narrow it is
+        extras = render(Linked, width=60).split("Extras")[1]
+        address = "https://example.org/docs/reference/configuration/weights.html"
+        self.assertIn(address, column(extras, "Description"))
 
     def test_default_from_a_factory(self):
         text = render(Factories)

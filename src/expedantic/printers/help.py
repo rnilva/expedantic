@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from rich.console import Console, Group
 from rich.tree import Tree
-from rich.table import Table
+from rich.table import Column, Table
 from rich.text import Text
 from rich.panel import Panel
 from rich.columns import Columns
@@ -60,7 +60,7 @@ def create_aligned_tree_and_table(
     # Create table with proper spacing
     table = Table(show_header=True, box=None, padding=(0, 1), collapse_padding=True)
     table.add_column("Field", style="magenta")
-    table.add_column("Default", style="yellow")
+    table.add_column("Default", style="yellow", overflow="fold")
     table.add_column("Type", max_width=30 if has_desc else 60, no_wrap=True)
     if has_desc:
         table.add_column(
@@ -137,7 +137,8 @@ def create_aligned_tree_and_table(
 
 
 def create_extra(columns: dict[str, list[Text]]):
-    table = Table(*columns, box=None)
+    # A row is whole here: a word that is longer than its column is folded, not cut
+    table = Table(*(Column(header, overflow="fold") for header in columns), box=None)
     for row in zip(*columns.values()):
         table.add_row(*row)
 
