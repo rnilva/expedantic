@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 
 import pydantic
 from rich.console import Console
+from rich.text import Text
 
 from expedantic import ConfigBase, Field
 from expedantic.printers.diff import create_diff_tree, print_tree_diff
@@ -19,6 +20,17 @@ class Config(ConfigBase):
 
     tag: str = "run"
     train: Train = Train()
+
+
+def plain(printed: str) -> str:
+    """What a console printed, without its styling.
+
+    The diff that `parse_args` prints goes to a console the printer builds itself: a test
+    cannot say that it is not a terminal. When the environment asks for colour
+    (`FORCE_COLOR=1`), it writes colour codes between the parts it styles, and `key: value`
+    is no longer one piece of what was printed.
+    """
+    return Text.from_ansi(printed).plain
 
 
 class TestLayerComposition(unittest.TestCase):
@@ -66,8 +78,8 @@ class TestDiffKeys(unittest.TestCase):
                 args=["--data", "{1: one, '1': text}"], print_config=False
             )
         self.assertEqual(cfg.data, {1: "one", "1": "text"})
-        self.assertIn("1: 'one'", buf.getvalue())
-        self.assertIn("'1': 'text'", buf.getvalue())
+        self.assertIn("1: 'one'", plain(buf.getvalue()))
+        self.assertIn("'1': 'text'", plain(buf.getvalue()))
 
     def test_added_and_removed_mappings(self):
         group = {"items": [{10: "ten", "a": "other", 2: "two"}]}
@@ -202,7 +214,7 @@ class TestLayeredParse(unittest.TestCase):
                 print_config=False,
             )
         self.assertEqual(cfg.options, {"train": {"steps": 20, "batch": 4}})
-        file_diff, cli_diff = buf.getvalue().split("CLI overrides")
+        file_diff, cli_diff = plain(buf.getvalue()).split("CLI overrides")
         self.assertIn("steps: 10 (Assigned)", file_diff)
         self.assertIn("Previous: 10", cli_diff)
         self.assertIn("Current: 20", cli_diff)
@@ -233,7 +245,7 @@ class TestLayeredParse(unittest.TestCase):
             Opt.parse_args(
                 require_default_file=True, args=[str(path)], print_config=False
             )
-        file_diff, cli_diff = buf.getvalue().split("CLI overrides")
+        file_diff, cli_diff = plain(buf.getvalue()).split("CLI overrides")
         self.assertIn("Previous: None", file_diff)
         self.assertIn("iters: 10", file_diff)
         self.assertNotIn("Previous:", cli_diff)
