@@ -268,8 +268,8 @@ class ArgumentParser(argparse.ArgumentParser):
             else:
                 processed_unknown.append(arg)
 
-        # Make it accept any argument
-        for arg in processed_unknown:
+        # Make it accept any argument, once: an option may be typed again, and the last one wins
+        for arg in dict.fromkeys(processed_unknown):
             if arg.startswith("--"):
                 name = arg[2:]  # strip off the --
                 unknown_parser.add_argument(

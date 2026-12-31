@@ -147,6 +147,13 @@ class TestShapes(unittest.TestCase):
             self.parse(Cfg, "--options", "{a: 1")
         self.assertEqual(raised.exception.code, 1)
 
+    def test_undeclared_option_typed_twice(self):
+        class Cfg(ConfigBase):
+            options: dict[str, int] = {}
+
+        cfg = self.parse(Cfg, "--options.a", "1", "--options.a=2")
+        self.assertEqual(cfg.options, {"a": 2})  # as for a declared option
+
     def test_literal_of_enum_members(self):
         class Color(enum.Enum):
             RED = "red"
