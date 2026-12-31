@@ -57,7 +57,8 @@ Find some examples [here](./examples/).
 
 ## Features
 
-- Type validation using `pydantic`.
+- Type validation using `pydantic`. Defaults are validated too, however the config is built:
+    `out: Path = "runs"` gives a `Path`, and `steps: int = None` is an error unless it is set.
 
 - JSON schema generation for autocompletion on yaml files.
     You can facilitate efficient yaml editing on IDEs such as [VS Code](https://code.visualstudio.com/).

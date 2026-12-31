@@ -164,3 +164,34 @@ class TestDefaults(unittest.TestCase):
                 self.assertEqual(
                     with_file.model_fields_set, self.parse(Cfg, *args).model_fields_set
                 )
+
+    def test_defaults_are_validated_however_the_config_is_built(self):
+        class Loose(ConfigBase):
+            out: Path = "runs"
+            betas: tuple[float, float] = [0.9, 0.999]
+
+        class Wrong(ConfigBase):
+            steps: int = None
+
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            f.write("{}\n")
+        file = Path(f.name)
+        self.addCleanup(file.unlink)
+
+        built = {
+            "directly": Loose(),
+            "from arguments": self.parse(Loose),
+            "from arguments and a file": self.parse(Loose, file=file),
+            "from a file": Loose.load_from_yaml(file, print_config=False),
+        }
+        for how, cfg in built.items():
+            with self.subTest(how=how):
+                self.assertEqual((cfg.out, cfg.betas), (Path("runs"), (0.9, 0.999)))
+
+        with self.assertRaises(pydantic.ValidationError):
+            Wrong()
+        for file in (None, file):
+            with self.subTest(file=file), self.assertRaises(SystemExit):
+                self.parse(Wrong, file=file)
+        # only a default that is used is checked
+        self.assertEqual(self.parse(Wrong, "--steps", "3").steps, 3)

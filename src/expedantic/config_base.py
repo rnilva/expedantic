@@ -34,7 +34,9 @@ DIFF_PRINT_MODE = Literal["none", "tree", "tree_dim", "tree_skip"]
 
 class ConfigBase(pydantic.BaseModel, Mapping, ABC):
     model_config = pydantic.ConfigDict(
-        extra="forbid", protected_namespaces=("model_", "expedantic_")
+        extra="forbid",
+        protected_namespaces=("model_", "expedantic_"),
+        validate_default=True,  # a default is held to its annotation like any other value
     )
 
     _mutually_exclusive_sets: list[set[str]] = []
