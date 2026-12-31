@@ -257,13 +257,10 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                     kwargs["type"] = var_type
                     kwargs["choices"] = literals
                     annot_repr = annot_repr.replace("typing.", "")
-                elif origin in {list, set, tuple}:
+                elif (origin or tp) in {list, set, tuple}:
                     kwargs["nargs"] = "*"
                     args = get_args(tp)
-                    if len(args) == 0:
-                        kwargs["type"] = str
-                    else:
-                        kwargs["type"] = args[0]
+                    kwargs["type"] = args[0] if args else str
                 elif origin in {UnionType, Union}:
                     kwargs["type"] = (
                         str  # Try to solve union types via pydantic internal.
@@ -271,8 +268,9 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                     if origin is Union:
                         args: tuple[type, ...] = get_args(tp)
                         annot_repr = " | ".join(map(lambda a: a.__name__, args))
-                elif origin is dict:
-                    kwargs["type"] = YAML().load
+                elif (origin or tp) is dict:
+                    # Only create a YAML parser when the option is supplied.
+                    kwargs["type"] = lambda value: YAML().load(value)
 
                 if field_info.is_required():
                     req_repr = "required"
