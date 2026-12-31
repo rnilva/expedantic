@@ -258,12 +258,15 @@ def imply_sections(
     """Add to `data`, in place, each nested model it leaves out that has no default, as `{}`.
 
     A nested model declared without a default exists wherever its parent is being set, and
-    pydantic fills its fields.
+    pydantic fills its fields. `data` is keyed by field name, as the options are: a field
+    that pydantic reads by an alias is left to pydantic.
     """
     outer = (*outer, model)
     for name, field_info in model.model_fields.items():
         tp = unwrap(field_info.annotation)
         if not is_base_model(tp) or tp in outer:
+            continue
+        if field_info.alias or field_info.validation_alias:
             continue
         if field_info.is_required() and tp is field_info.annotation:
             data.setdefault(name, {})

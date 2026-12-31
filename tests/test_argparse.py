@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, NamedTuple, Optional, TypeVar
 
 import pydantic
+from pydantic.alias_generators import to_camel
 from typing_extensions import TypedDict
 
 from expedantic import ConfigBase, Field
@@ -334,6 +335,27 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(
             self.parse(Cfg, "--preset.w", "2").preset, Mid(leaf=Leaf(), w=2)
         )
+
+    def test_aliased_nested_config_is_left_to_pydantic(self):
+        class Alias(ConfigBase):
+            leaf: Leaf = Field(alias="leafCfg")
+
+        class ValidationAlias(ConfigBase):
+            leaf: Leaf = Field(validation_alias="leafCfg")
+
+        class Generated(ConfigBase):
+            model_config = pydantic.ConfigDict(alias_generator=to_camel)
+            leaf_cfg: Leaf
+
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            f.write("leafCfg: {k: 5}\n")
+        file = Path(f.name)
+        self.addCleanup(file.unlink)
+
+        for cls in (Alias, ValidationAlias, Generated):
+            with self.subTest(cls=cls.__name__):
+                (leaf,) = self.parse(cls, file=file).model_dump().values()
+                self.assertEqual(leaf, {"name": "leaf", "k": 5})
 
     def test_default_factory_reading_other_fields(self):
         class Cfg(ConfigBase):
