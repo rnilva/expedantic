@@ -33,3 +33,31 @@ class TestArgParse(unittest.TestCase):
     def test_parse_dict(self):
         config = Config.parse_args(args=["--my_dict", "{key: value}"])
         self.assertEqual(config.my_dict.get("key"), "value")
+
+    def test_bare_list(self):
+        class Names(ConfigBase):
+            names: list = ["default"]
+
+        self.assertEqual(Names.parse_args(args=[]).names, ["default"])
+        self.assertEqual(Names.parse_args(args=["--names"]).names, [])
+        self.assertEqual(Names.parse_args(args=["--names", "abc"]).names, ["abc"])
+        config = Names.parse_args(args=["--names", "alpha", "beta"])
+        self.assertEqual(config.names, ["alpha", "beta"])
+
+    def test_bare_tuple_and_set(self):
+        class Collections(ConfigBase):
+            pair: tuple
+            tags: set
+
+        config = Collections.parse_args(
+            args=["--pair", "01", "23", "--tags", "one", "one", "two"]
+        )
+        self.assertEqual(config.pair, ("01", "23"))
+        self.assertEqual(config.tags, {"one", "two"})
+
+    def test_bare_dict(self):
+        class Options(ConfigBase):
+            options: dict
+
+        config = Options.parse_args(args=["--options", "{count: 2}"])
+        self.assertEqual(config.options, {"count": 2})
