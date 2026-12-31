@@ -105,7 +105,7 @@ def flatten_dict(d: dict[str, Any], parent_key="", sep=".") -> dict[str, Any]:
     for k, v in d.items():
         # keys can be of any type
         new_key = f"{parent_key}{sep}{k}" if parent_key else str(k)
-        if isinstance(v, dict):
+        if isinstance(v, dict) and v:  # an empty mapping has nothing below it: it is the value
             items.extend(flatten_dict(v, parent_key=new_key, sep=sep).items())
         else:
             items.append((new_key, v))

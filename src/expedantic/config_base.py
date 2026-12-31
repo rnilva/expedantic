@@ -84,7 +84,8 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         Returns:
         dict[str, Any]: A flattened dictionary where keys are paths to the original nested values,
         joined by the specified separator. Each key corresponds to a value from the original
-        configuration.
+        configuration. A mapping that is empty has no values below it, and is kept as one
+        itself, as an empty list is: no field goes missing.
 
         Example:
         Given a configuration object structured as `{'outer': {'inner': 'value'}}` and using the
