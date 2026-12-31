@@ -39,7 +39,8 @@ def update_recursively(d: dict, other: dict) -> dict:
     """Deep-merge `other` into `d` (in place), recursing into nested dicts."""
     for k, v in other.items():
         if isinstance(v, dict):
-            d[k] = update_recursively(d.get(k, {}), v)
+            current = d.get(k)
+            d[k] = update_recursively(current if isinstance(current, dict) else {}, v)
         else:
             d[k] = v
     return d
