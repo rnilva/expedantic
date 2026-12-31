@@ -62,14 +62,14 @@ class Factories(ConfigBase):
 
 def render(model, **kwargs) -> str:
     """The help of `model` as text."""
-    console = Console(file=io.StringIO(), width=200)
+    console = Console(file=io.StringIO(), width=200, force_terminal=False)
     print_help(model, console=console, **kwargs)
     return console.file.getvalue()
 
 
 def lines(renderable) -> list[str]:
     """What `renderable` prints, line by line."""
-    console = Console(file=io.StringIO(), width=200)
+    console = Console(file=io.StringIO(), width=200, force_terminal=False)
     console.print(renderable)
     return console.file.getvalue().splitlines()
 
@@ -132,7 +132,7 @@ class TestHelp(unittest.TestCase):
         self.assertIn("layers.units", utils.get_field_info(Network))
         with self.assertRaises(ValidationError) as caught:
             Network.model_validate({"layers": [{"units": "many"}]})
-        console = Console(file=io.StringIO(), width=200)
+        console = Console(file=io.StringIO(), width=200, force_terminal=False)
         print_validation_errors(Network, caught.exception, console)
         self.assertIn("layers.0.units", console.file.getvalue())
         self.assertIn("neurons", console.file.getvalue())
