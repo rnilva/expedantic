@@ -82,6 +82,32 @@ class TestDiffKeys(unittest.TestCase):
             self.assertEqual([node.label.plain for node in tree.children], expected)
 
 
+class TestDiffRendering(unittest.TestCase):
+    """Every change is drawn: no pair of values is skipped or shown as a bare label."""
+
+    def labels(self, node):
+        return [child.label.plain for child in node.children]
+
+    def test_value_that_becomes_a_mapping(self):
+        (inner,) = create_diff_tree({"inner": None}, {"inner": {"k": 3}}).children
+        self.assertEqual(self.labels(inner), ["Previous: None", "Current:"])
+        self.assertEqual(self.labels(inner.children[1]), ["k: 3"])
+
+        (inner,) = create_diff_tree({"inner": {"k": 3}}, {"inner": [3]}).children
+        self.assertEqual(self.labels(inner), ["Previous:", "Current: [3]"])
+        self.assertEqual(self.labels(inner.children[0]), ["k: 3"])
+
+    def test_mappings_and_lists_inside_a_list(self):
+        old, new = {"layers": [{"units": 64}]}, {"layers": [{"units": 128}, [1, 2]]}
+        previous, current = create_diff_tree(old, new).children[0].children
+        self.assertEqual(self.labels(previous.children[0]), ["units: 64"])
+        self.assertEqual(self.labels(current.children[0]), ["units: 128"])
+        self.assertEqual(self.labels(current.children[1]), ["[0]: 1", "[1]: 2"])
+
+        (layers,) = create_diff_tree(old, old).children  # unchanged
+        self.assertEqual(self.labels(layers.children[0]), ["units: 64"])
+
+
 class TestLayeredParse(unittest.TestCase):
     def _yaml(self, content: str) -> Path:
         f = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
@@ -183,6 +209,21 @@ class TestLayeredParse(unittest.TestCase):
         file_diff, cli_diff = buf.getvalue().split("CLI overrides")
         self.assertIn("b (removed)", file_diff)
         self.assertNotIn("(removed)", cli_diff)  # nothing was typed
+
+    def test_optional_config_set_by_the_file_is_shown(self):
+        class Opt(ConfigBase):
+            train: Config.Train | None = None
+
+        path = self._yaml("train: {iters: 10}\n")
+        self.addCleanup(path.unlink)
+        with redirect_stdout(io.StringIO()) as buf:
+            Opt.parse_args(
+                require_default_file=True, args=[str(path)], print_config=False
+            )
+        file_diff, cli_diff = buf.getvalue().split("CLI overrides")
+        self.assertIn("Previous: None", file_diff)
+        self.assertIn("iters: 10", file_diff)
+        self.assertNotIn("Previous:", cli_diff)
 
     def test_required_field_missing_from_file_still_prints(self):
         class Strict(ConfigBase):
