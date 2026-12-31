@@ -45,6 +45,12 @@ class TestCompoundTypes(unittest.TestCase):
         config = parse_yaml_raw_as(Config, "typed_dictionary: {1: Maria}")
         self.assertEqual(config.typed_dictionary[1], "Maria")
 
+    def test_flatten_typed_dictionary(self):
+        config = Config(typed_dictionary={1: "Maria"}, dictionary={"a": {2: 3}})
+        flat = config.flatten()
+        self.assertEqual(flat["typed_dictionary.1"], "Maria")
+        self.assertEqual(flat["dictionary.a.2"], 3)
+
     def test_untyped_list(self):
         config = parse_yaml_raw_as(Config, "untyped_list: [1, 'Maria', 3.5, [1, 2]]")
         self.assertEqual(config.untyped_list, [1, "Maria", 3.5, [1, 2]])

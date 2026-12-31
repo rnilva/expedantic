@@ -99,7 +99,8 @@ class FlexibleBooleanAction(argparse.Action):
 def flatten_dict(d: dict[str, Any], parent_key="", sep=".") -> dict[str, Any]:
     items = []
     for k, v in d.items():
-        new_key = parent_key + sep + k if parent_key else k
+        # keys can be of any type
+        new_key = f"{parent_key}{sep}{k}" if parent_key else str(k)
         if isinstance(v, dict):
             items.extend(flatten_dict(v, parent_key=new_key, sep=sep).items())
         else:
