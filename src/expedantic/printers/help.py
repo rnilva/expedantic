@@ -93,7 +93,11 @@ def create_aligned_tree_and_table(
                     # computed from the other fields: there is no value to show yet
                     status = Text("<factory>", style="yellow")
                 else:
-                    default = field.get_default(call_default_factory=True)
+                    try:
+                        default = field.get_default(call_default_factory=True)
+                    except Exception:
+                        # it needs something that is not there when help is asked for
+                        default = "<factory>"
                     status = Text(f"{default}", style="yellow")
 
             rows = [field_name, status, type_text]

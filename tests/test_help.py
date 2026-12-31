@@ -59,6 +59,7 @@ class Factories(ConfigBase):
     tags: list[str] = Field(default_factory=list)
     ports: list[int] = Field(default_factory=lambda: [80, 443])
     label: str = Field(default_factory=lambda data: data["name"].upper())
+    token: str = Field(default_factory=lambda: {}["TOKEN"])
 
 
 class Guarded(ConfigBase):
@@ -150,6 +151,8 @@ class TestHelp(unittest.TestCase):
         self.assertIn(" [80, 443] ", row(text, "--ports"))
         # a factory that takes the other fields has no value before they are known
         self.assertIn(" <factory> ", row(text, "--label"))
+        # ...and neither has one that fails when the help is asked for
+        self.assertIn(" <factory> ", row(text, "--token"))
 
     def test_plain_default_is_printed_as_it_is(self):
         # printing a default takes no copy of it
