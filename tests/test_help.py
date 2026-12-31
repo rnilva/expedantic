@@ -1,9 +1,13 @@
 import io
 import unittest
+from collections.abc import Sequence
+from typing import Optional
 
+from pydantic import ValidationError
 from rich.console import Console
 
 from expedantic import ConfigBase, Field, utils
+from expedantic.printers import print_validation_errors
 from expedantic.printers.help import create_aligned_tree_and_table, print_help
 
 
@@ -20,6 +24,33 @@ class Nested(ConfigBase):
         optim: Optim = Optim()
 
     train: Train = Train()
+
+
+class Layer(ConfigBase):
+    class Init(ConfigBase):
+        scale: float = 1.0
+
+    # long enough for the Extras panel, which repeats what the table cuts short
+    units: int = Field(
+        8, description="How many neurons the layer has: a whole number, at least one"
+    )
+    init: Init = Init()
+
+
+class Network(ConfigBase):
+    class Block(ConfigBase):
+        layers: list[Layer] = []
+
+    # a model, or a union of them: the fields of the model are options
+    head: Layer = Layer()
+    aux: Layer | None = None
+    block: Block = Block()
+    # containers: the field is an option, the fields of what it holds are not
+    layers: list[Layer] = []
+    pair: tuple[Layer, ...] = ()
+    named: dict[str, Layer] = {}
+    spare: Sequence[Layer] = ()
+    maybe: Optional[list[Layer]] = None
 
 
 class Factories(ConfigBase):
@@ -83,6 +114,28 @@ class TestHelp(unittest.TestCase):
         text = render(Nested, sep="/", skip_parent_key=True)
         self.assertIn("│└── optim ", row(text, " /optim"))
         self.assertIn("│    └── lr ", row(text, "   /lr"))
+
+    def test_container_items_are_not_options(self):
+        for sep in (".", "/"):
+            with self.subTest(sep=sep):
+                text = render(Network, sep=sep)
+                for name in ("head", "aux"):
+                    self.assertIn(f" --{name}{sep}units ", text)
+                    self.assertIn(f" --{name}{sep}init{sep}scale ", text)
+                containers = ("layers", "pair", "named", "spare", "maybe")
+                for name in (*containers, f"block{sep}layers"):
+                    self.assertIn(f" --{name} ", text)
+                    self.assertNotIn(f"--{name}{sep}", text)
+
+    def test_container_items_still_describe_errors(self):
+        # what the help leaves out is what an error inside a list item is looked up in
+        self.assertIn("layers.units", utils.get_field_info(Network))
+        with self.assertRaises(ValidationError) as caught:
+            Network.model_validate({"layers": [{"units": "many"}]})
+        console = Console(file=io.StringIO(), width=200)
+        print_validation_errors(Network, caught.exception, console)
+        self.assertIn("layers.0.units", console.file.getvalue())
+        self.assertIn("neurons", console.file.getvalue())
 
     def test_default_from_a_factory(self):
         text = render(Factories)

@@ -1,6 +1,8 @@
 import inspect
 import sys
 from pathlib import Path
+from types import UnionType
+from typing import Union, get_origin
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from rich.console import Console, Group
@@ -155,6 +157,18 @@ def print_help(
     fields = utils.get_field_info(
         model_class, sep=sep, underscore_to_hyphen=underscore_to_hyphen
     )
+    # `get_field_info` also lists the fields of a model held in a container, which is
+    # how an error at `layers.0.units` is described. They are not options: a container
+    # is given as values (`--layers ...`). A union is not a container: it names what
+    # the field itself can be.
+    containers = tuple(
+        key + sep
+        for key, field in fields.items()
+        if get_origin(field.annotation) not in (None, Union, UnionType)
+    )
+    fields = {
+        key: field for key, field in fields.items() if not key.startswith(containers)
+    }
     tree, table = create_aligned_tree_and_table(
         model_class.__name__, fields, sep=sep, skip_parent_key=skip_parent_key
     )
