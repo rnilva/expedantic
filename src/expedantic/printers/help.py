@@ -111,8 +111,9 @@ def create_aligned_tree_and_table(
                     status = Text(one_line(f"{default}"), style="yellow")
 
             # A row is one line, as its line of the tree is. A description is given as
-            # argparse gives help: a line break or other white space as one space
-            description = " ".join((field.description or "").split())
+            # argparse gives help: a line break or other white space as one space. It is
+            # a `Text`, as the other cells are: rich would read a `str` as markup
+            description = Text(" ".join((field.description or "").split()))
 
             # A default that is wider than its column is cut here, where it stays one
             # line: left to the column, it would be wrapped onto more
@@ -126,7 +127,7 @@ def create_aligned_tree_and_table(
             # Add row with field information
             table.add_row(*rows)
             # A cell that is wider than its column is cut short
-            cells = [status, type_text, Text(description)]
+            cells = [status, type_text, description]
             if any(
                 cell.cell_len > column.max_width
                 for cell, column in zip(cells, table.columns[1:])
@@ -173,21 +174,26 @@ def print_help(
         try:
             module_path = Path(inspect.getfile(model_class)).resolve()
             line_number = inspect.getsourcelines(model_class)[1]
-            location_info = f"[dim]Defined in {module_path}:{line_number}[/dim]"
+            location_info = f"Defined in {module_path}:{line_number}"
         except (TypeError, OSError):
-            location_info = "[dim]Location information unavailable[/dim]"
+            location_info = "Location information unavailable"
 
         # Print model information
         model_doc = inspect.getdoc(model_class) or "No description available"
         info_panel = Panel.fit(
-            f"{model_doc}\n\n{location_info}",
-            title=model_class.__name__,
+            Text.assemble(f"{model_doc}\n\n", (location_info, "dim")),
+            title=Text(model_class.__name__),
             border_style="blue",
         )
         console.print(info_panel)
 
-    # Print usage
-    console.print(f"\n[bold]Usage:[/bold] {sys.argv[0]} [OPTIONS]")
+    # Print usage: the script is named as it was typed, not read as markup
+    console.print(
+        Text("\nUsage:", style="bold"),
+        f"{sys.argv[0]} [OPTIONS]",
+        markup=False,
+        emoji=False,
+    )
 
     # Get and print field tree
     # The paths are first joined with a character that no field name holds: what lies
