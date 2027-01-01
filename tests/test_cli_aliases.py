@@ -26,6 +26,16 @@ class TestCliAliases(unittest.TestCase):
         self.assertEqual((cfg.sizes, cfg.verbose, cfg.limits), ([2, 3], False, {"gpu": 1}))
         self.assertEqual(cfg.model_fields_set, {"sizes", "verbose", "limits"})
 
+    def test_arguments_may_be_any_iterable(self):
+        class Run(ConfigBase):
+            sizes: list[int] = Field([8], alias="dims")
+
+        # as for a config without an alias, which argparse alone reads
+        cfg = Run.parse_args(
+            args=iter(["--dims", "2", "3"]), print_config=False, diff_print_mode="none"
+        )
+        self.assertEqual(cfg.sizes, [2, 3])
+
     def test_omitted_and_explicitly_empty_are_different(self):
         class Run(ConfigBase):
             sizes: list[int] = Field(default_factory=lambda: [8], alias="dims")
