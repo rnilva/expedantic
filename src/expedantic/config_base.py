@@ -323,8 +323,8 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         parser.add_argument("--help", "-h", action="store_true")
         _parse_params(parser, cls)
         if aliased:
-            if args is None:
-                args = sys.argv[1:]
+            # read twice, here and by the parser: an iterator would be spent by the first
+            args = sys.argv[1:] if args is None else list(args)
             paths.update(parser._add_aliases(aliased, args, sep, replace_underscore_to_hyphen))
         parsed_dict = parser.parse_all_args_as_dict(args)
 
