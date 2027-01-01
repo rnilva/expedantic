@@ -248,18 +248,21 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         sets. A nested config declared without a default is created from its own defaults.
         """
         console = Console()
+        paths = {}
+        aliased = []
 
         def _parse_params(
             parser: argparse.ArgumentParser,
             cls: Type[pydantic.BaseModel],
-            parent_key: str = "",
-            sep=sep,
+            parents: tuple[tuple[str, tuple[str, ...]], ...] = (),
             outer: tuple[type, ...] = (),
+            aliased_parent: bool = False,
         ):
             outer = (*outer, cls)
-            for name, field_info in cls.model_fields.items():
-                if parent_key:
-                    name = f"{parent_key}{sep}{name}"
+            for field_name, field_info in cls.model_fields.items():
+                keys = utils._input_names(cls, field_name, field_info)
+                path = (*parents, (field_name, keys))
+                has_alias = aliased_parent or field_info.validation_alias is not None
 
                 assert field_info.annotation is not None
                 # `X | None` takes the options of X: pydantic validates the whole annotation
@@ -269,13 +272,10 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                 # A config that contains itself is expanded once. Options below that are not
                 # declared, and are passed on as they are typed, like any unknown option.
                 if utils.is_base_model(tp) and tp not in outer:
-                    _parse_params(parser, tp, name, sep, outer)
+                    _parse_params(parser, tp, path, outer, has_alias)
                     continue
 
-                if replace_underscore_to_hyphen:
-                    name = name.replace("_", "-")
-
-                names = [f"--{name}"]
+                name = sep.join(key for key, _ in path)
                 kwargs = {}
                 kwargs["type"] = utils.token_type(tp)
                 # argparse only reports what was typed: pydantic owns the defaults
@@ -306,7 +306,14 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
                     same = args and all(arg in (args[0], ...) for arg in args)
                     kwargs["type"] = utils.token_type(args[0] if same else str)
 
-                parser.add_argument(*names, **kwargs)
+                if has_alias:
+                    spellings = (*utils._aliases(field_info), field_name)
+                    aliased.append((path, spellings, kwargs))
+                else:
+                    option = name.replace("_", "-") if replace_underscore_to_hyphen else name
+                    parser.add_argument(f"--{option}", dest=name, **kwargs)
+                    if name.count(sep) != len(parents):  # separator inside a field name
+                        paths[name] = tuple(keys for _, keys in path)
 
         parser = utils.ArgumentParser(add_help=False, usage=argparse.SUPPRESS)
         if require_default_file:
@@ -315,6 +322,10 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
             )
         parser.add_argument("--help", "-h", action="store_true")
         _parse_params(parser, cls)
+        if aliased:
+            if args is None:
+                args = sys.argv[1:]
+            paths.update(parser._add_aliases(aliased, args, sep, replace_underscore_to_hyphen))
         parsed_dict = parser.parse_all_args_as_dict(args)
 
         if parsed_dict["help"]:
@@ -341,7 +352,10 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         for k, v in parsed_dict.items():
             if v is utils._NOT_PROVIDED:
                 continue
-            *parents, leaf = k.split(sep)
+            if k in paths:
+                *parents, leaf = utils._input_path(paths[k], file_dict, nested_args_dict)
+            else:
+                *parents, leaf = k.split(sep)
             layer = {leaf: v}
             for key in reversed(parents):
                 layer = {key: layer}

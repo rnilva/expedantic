@@ -5,7 +5,7 @@ from dataclasses import is_dataclass
 from types import NoneType, UnionType
 from typing import Annotated, Any, Type, Union, get_origin, get_args
 
-from pydantic import BaseModel, Json, TypeAdapter
+from pydantic import AliasChoices, BaseModel, Json, TypeAdapter
 from pydantic.fields import FieldInfo
 from tap.utils import type_to_str, get_literals
 
@@ -70,16 +70,19 @@ class FlexibleBooleanAction(argparse.Action):
 
     def __init__(self, option_strings, dest, default=None, required=False, help=None, **kwargs):
         kwargs.pop("type", None)  # parity with BooleanOptionalAction: type is implied
+        self.negations = kwargs.pop("negations", None)
         opts = list(option_strings)
-        for opt in option_strings:
-            if opt.startswith("--") and not opt.startswith("--no-"):
-                opts.append("--no-" + opt[2:])
+        if self.negations is None:
+            for opt in option_strings:
+                if opt.startswith("--") and not opt.startswith("--no-"):
+                    opts.append("--no-" + opt[2:])
+            self.negations = {opt for opt in opts if opt.startswith("--no-")}
         super().__init__(
             opts, dest, nargs="?", const=None, default=default, required=required, help=help, **kwargs
         )
 
     def __call__(self, parser, namespace, values, option_string=None):
-        if option_string and option_string.startswith("--no-"):
+        if option_string in self.negations:
             if values is not None:
                 parser.error(f"{option_string} takes no value")
             setattr(namespace, self.dest, False)
@@ -139,12 +142,41 @@ def get_default_dict(model: type[BaseModel], not_provided_value=None):
     return result
 
 
+def _aliases(field: FieldInfo) -> tuple[str, ...]:
+    """Flat input keys, including the ones pydantic generated for the field."""
+    alias = field.validation_alias
+    choices = alias.choices if isinstance(alias, AliasChoices) else (alias,)
+    return tuple(key for key in choices if isinstance(key, str) and key)
+
+
+def _input_names(model: type[BaseModel], name: str, field: FieldInfo) -> tuple[str, ...]:
+    config = model.model_config
+    if field.validation_alias is None or not config.get("validate_by_alias", True):
+        return (name,)
+    names = _aliases(field)
+    if config.get("validate_by_name", config.get("populate_by_name", False)):
+        names += (name,)
+    return tuple(dict.fromkeys(names)) or (name,)
+
+
+def _input_path(path, *layers):
+    """Reuse the key already set for each field, in pydantic's order, else the one typed."""
+    for names in path:
+        key = names[-1]
+        if len(names) > 1:
+            key = next((n for n in names if any(n in layer for layer in layers)), key)
+        yield key
+        layers = [layer[key] for layer in layers if isinstance(layer.get(key), dict)]
+
+
 def get_field_info(
     model_cls: Type[BaseModel],
     prefix: str = "",
     sep=".",
     underscore_to_hyphen=False,
     outer: tuple[type, ...] = (),
+    *,
+    _for_cli: bool = False,
 ) -> dict[str, FieldInfo]:
     """
     Recursively extract FieldInfo from a Pydantic BaseModel class, including nested models.
@@ -153,6 +185,7 @@ def get_field_info(
         model_cls: The Pydantic BaseModel class to inspect
         prefix: Current prefix for nested field names (used in recursion)
         outer: The models being inspected around this one (used in recursion)
+        _for_cli: Show the preferred input key in help, one row per field
 
     Returns:
         A dictionary mapping field paths to their FieldInfo objects
@@ -183,6 +216,14 @@ def get_field_info(
     model_fields = model_cls.model_fields
 
     for field_name, field in model_fields.items():
+        if _for_cli:
+            names = _input_names(model_cls, field_name, field)
+            field_name = names[0]
+            if not prefix and field_name == "help" and len(names) > 1:
+                field_name = names[1]
+        elif field.validation_alias is not None:
+            for key in _input_names(model_cls, field_name, field):
+                result[f"{prefix}{key}"] = field
         if underscore_to_hyphen:
             field_name = field_name.replace("_", "-")
 
@@ -207,6 +248,7 @@ def get_field_info(
                 sep=sep,
                 underscore_to_hyphen=underscore_to_hyphen,
                 outer=outer,
+                _for_cli=_for_cli,
             )
             result.update(nested_fields)
 
@@ -261,8 +303,7 @@ def imply_sections(
     """Add to `data`, in place, each nested model it leaves out that has no default, as `{}`.
 
     A nested model declared without a default exists wherever its parent is being set, and
-    pydantic fills its fields. `data` is keyed by field name, as the options are: a field
-    that pydantic reads by an alias is left to pydantic.
+    pydantic fills its fields. Descend into an aliased section only if it was supplied.
     """
     outer = (*outer, model)
     for name, field_info in model.model_fields.items():
@@ -270,8 +311,11 @@ def imply_sections(
         if not is_base_model(tp) or tp in outer:
             continue
         if field_info.alias or field_info.validation_alias:
-            continue
-        if field_info.is_required() and tp is field_info.annotation:
+            keys = _input_names(model, name, field_info)
+            name = next((key for key in keys if key in data), None)
+            if name is None:
+                continue
+        elif field_info.is_required() and tp is field_info.annotation:
             data.setdefault(name, {})
         if isinstance(data.get(name), dict):
             imply_sections(tp, data[name], outer)
@@ -313,6 +357,106 @@ class ArgumentParser(argparse.ArgumentParser):
         except:
             return
 
+    def _get_option_tuples(self, option_string):
+        # Exact matches have already been handled. Aliases must not make an
+        # existing abbreviation ambiguous.
+        return [
+            match for match in super()._get_option_tuples(option_string)
+            if match[1] not in getattr(self, "_exact_aliases", ())
+        ]
+
+    @staticmethod
+    def _alias_options(fields, typed, sep, hyphen):
+        """Index each CLI spelling by its destination, input keys and argument shape."""
+        # Expand only prefixes that occur on the command line. A nested config
+        # accepting both names and aliases would otherwise double at every level.
+        prefixes = set()
+        for opt in typed:
+            while opt:
+                prefixes.add(opt)
+                if opt.startswith("--no-"):
+                    prefixes.add("--" + opt[5:])
+                opt = opt.rpartition(sep)[0]
+
+        options, negatives, disabled, original = {}, {}, {}, {}
+        for index, (path, spellings, kwargs) in enumerate(fields):
+            # The destination is shared by all spellings and cannot be the
+            # config-file positional argument or a key from the fallback parser.
+            dest = f"--{index}"
+            boolean = kwargs.get("action") is FlexibleBooleanAction
+            if all(key in names for key, names in path):
+                opt = "--" + sep.join(key for key, _ in path)
+                if hyphen:
+                    opt = opt.replace("_", "-")
+                entry = (dest, tuple((*names, key) for key, names in path), kwargs)
+                if opt.startswith(typed):
+                    original[opt] = entry
+                if boolean:
+                    negative = "--no-" + opt[2:]
+                    if negative.startswith(typed):
+                        original[negative] = negatives[negative] = entry
+
+            paths = {"": ()}
+            for depth, (_, names) in enumerate(path, 1):
+                candidates = spellings if depth == len(path) else names
+                children = {}
+                for parent, parts in paths.items():
+                    for key in candidates:
+                        part = key.replace("_", "-") if hyphen else key
+                        opt = f"{parent}{sep}{part}" if parent else f"--{part}"
+                        if opt not in prefixes:
+                            continue
+                        if key in names:
+                            # Existing keys in validation order, then the spelling typed.
+                            children.setdefault(opt, (*parts, (*names, key)))
+                        else:
+                            # A disabled name is a separate input for pydantic,
+                            # never an abbreviation of another option.
+                            disabled[opt] = (opt, (*parts, (key,)), kwargs)
+                paths = children
+                if not paths:
+                    break
+            for opt, keys in paths.items():
+                entry = (dest, keys, kwargs)
+                options.setdefault(opt, entry)
+                if boolean:
+                    negatives.setdefault("--no-" + opt[2:], entry)
+
+        # A boolean's negative flag wins over another alias in either field order.
+        return disabled | original | options | negatives, negatives, original
+
+    def _add_aliases(self, fields, args, sep, hyphen):
+        """Keep existing abbreviations for field names. Match aliases exactly."""
+        typed = tuple(arg.partition("=")[0] for arg in args if arg.startswith("--"))
+        if not typed:
+            return {}
+        options, negatives, original = self._alias_options(fields, typed, sep, hyphen)
+        result = {}
+        self._dotted_aliases = {}
+        self._exact_aliases = set()
+        for opt in (*original, *typed):
+            prefix = opt
+            while prefix and prefix not in options:
+                prefix = prefix.rpartition(sep)[0]
+            if not prefix:
+                continue
+            dest, keys, kwargs = options[prefix]
+            if opt != prefix:
+                # Dotted keys under a mapping go through the unknown-option parser.
+                suffix = opt[len(prefix) + len(sep):].replace("-", "_")
+                dest += sep + suffix
+                self._dotted_aliases[opt] = dest
+                keys += tuple((part,) for part in suffix.split(sep))
+            elif opt not in self._option_string_actions:  # keep --help and existing flags
+                if kwargs.get("action") is FlexibleBooleanAction:
+                    kwargs = dict(kwargs, negations=negatives)
+                self.add_argument(opt, dest=dest, **kwargs)
+                if opt not in original:
+                    self._exact_aliases.add(opt)
+            result[dest] = keys
+
+        return result
+
     def parse_all_args_as_dict(self, args: Sequence[str] | None):
         known, unknown_args = self.parse_known_args(args=args)
 
@@ -334,7 +478,8 @@ class ArgumentParser(argparse.ArgumentParser):
             if arg.startswith("--") and arg.lstrip("-"):
                 name = arg[2:]  # strip off the --
                 unknown_parser.add_argument(
-                    f"--{name}", type=str, nargs="?", const=True
+                    f"--{name}", type=str, nargs="?", const=True,
+                    dest=getattr(self, "_dotted_aliases", {}).get(arg),
                 )
 
         unknown = unknown_parser.parse_args(unknown_args)

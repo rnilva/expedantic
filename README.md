@@ -136,6 +136,13 @@ Find some examples [here](./examples/).
     mapping or a dataclass takes one YAML value (`--options '{a: 1}'`), and `X | None` takes
     the options of `X`.
 
+    Use the input names declared on the model. For example,
+    `sizes: list[int] = Field(alias="dims")` takes `--dims 8 16`. This also works for
+    generated aliases, string validation aliases and the string keys in `AliasChoices`.
+    Each part of a nested option uses the input names of its own model. If the model
+    accepts the field name too, either spelling overrides the same key in the file.
+    The last occurrence of a repeated option wins. Use the full spelling for aliases.
+
     Only what you type is passed on. Options are merged, key by key, into the config file (if
     one is given), and pydantic resolves every field that neither sets. A field that is set,
     even in part, no longer falls back to its default: with

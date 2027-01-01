@@ -200,7 +200,7 @@ def print_help(
     # below a field cannot be told from a path joined with `sep` when a name holds
     # `sep` too (`hidden` and `hidden_act` with `sep="_"`).
     fields = utils.get_field_info(
-        model_class, sep="\0", underscore_to_hyphen=underscore_to_hyphen
+        model_class, sep="\0", underscore_to_hyphen=underscore_to_hyphen, _for_cli=True
     )
     # `get_field_info` also lists the fields of a model held in a container, which is
     # how an error at `layers.0.units` is described. They are not options: a container
@@ -214,7 +214,7 @@ def print_help(
     fields = {
         key.replace("\0", sep): field
         for key, field in fields.items()
-        if not key.startswith(containers)
+        if key != "help" and not key.startswith(containers)  # --help.child is still an option
     }
     tree, table, whole = create_aligned_tree_and_table(
         model_class.__name__, fields, sep=sep, skip_parent_key=skip_parent_key
