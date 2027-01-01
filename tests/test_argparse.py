@@ -226,6 +226,28 @@ class TestShapes(unittest.TestCase):
         cfg = self.parse(Cfg, "--options.a", "1", "--options.a=2")
         self.assertEqual(cfg.options, {"a": 2})  # as for a declared option
 
+    def test_separator_inside_a_field_name(self):
+        class Layer(ConfigBase):
+            hidden: int = 1
+            hidden_act: str = "relu"
+
+        class Net(ConfigBase):
+            first_layer: Layer = Layer()
+            seed: int = 0
+
+        # the option is its field's path, wherever else the separator occurs in it
+        for sep, hyphen, option in (
+            ("_", False, "--first_layer_hidden_act"),
+            ("-", True, "--first-layer-hidden-act"),
+            (".", True, "--first-layer.hidden-act"),
+        ):
+            with self.subTest(sep=sep, hyphen=hyphen):
+                cfg = Net.parse_args(
+                    args=[option, "gelu"], sep=sep, replace_underscore_to_hyphen=hyphen,
+                    print_config=False, diff_print_mode="none",
+                )
+                self.assertEqual(cfg.first_layer, Layer(hidden_act="gelu"))
+
     def test_dashes_alone_are_left_to_argparse(self):
         class Cfg(ConfigBase):
             k: int = 0
