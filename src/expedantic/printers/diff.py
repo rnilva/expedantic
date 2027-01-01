@@ -45,6 +45,30 @@ def get_value_style(value: Any) -> Style:
     return Style.parse("default")
 
 
+def _same(v1: Any, v2: Any) -> bool:
+    """Whether a value is drawn as unchanged, which is for `==` to say, where it answers.
+
+    Two values of one type that are each unequal to themselves, as `nan` is, are the same.
+    A list, a tuple or a mapping is compared item by item, since such a value may be inside
+    one. An array answers `==` with an array, which has no truth value, or one that says
+    nothing when the array is empty: where there is no answer, two values are the same if
+    they print alike, which is how the tree would show them.
+    """
+    if isinstance(v1, (list, tuple)) and type(v1) is type(v2) and len(v1) == len(v2):
+        return all(map(_same, v1, v2))
+    if isinstance(v1, dict) and isinstance(v2, dict) and v1.keys() == v2.keys():
+        return all(_same(value, v2[key]) for key, value in v1.items())
+    try:
+        equal = v1 == v2
+        if equal or (type(v1) is type(v2) and v1 != v1 and v2 != v2):
+            return True
+        if equal is False:
+            return False
+    except Exception:
+        pass
+    return repr(v1) == repr(v2)
+
+
 def _ordered_keys(keys: Collection[Any]) -> tuple[list[Any], Callable[[Any], str]]:
     """Return the original keys in display order and a formatter for their labels."""
     try:
@@ -130,7 +154,7 @@ def create_diff_tree(
             )
         elif isinstance(v1, list) and isinstance(v2, list):
             node = tree.add(Text(key, style="bold"))
-            if v1 == v2:
+            if _same(v1, v2):
                 if not skip_unchanged:
                     style = "dim" if dim_unchanged else get_value_style(v1)
                     add_list_to_tree(v1, node, style)
@@ -139,7 +163,7 @@ def create_diff_tree(
                 add_list_to_tree(v1, node_1, DIFF_STYLE_MAP["previous"])
                 node_2 = node.add(Text("Current:", style=DIFF_STYLE_MAP["current"]))
                 add_list_to_tree(v2, node_2, DIFF_STYLE_MAP["current"])
-        elif v1 == v2:
+        elif _same(v1, v2):
             if not skip_unchanged:
                 style = "dim" if dim_unchanged else get_value_style(v1)
                 tree.add(create_value_text(key, v1, style))

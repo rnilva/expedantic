@@ -1,6 +1,7 @@
 import argparse
 import dataclasses
 import json
+import sys
 
 from abc import ABC
 from collections.abc import Mapping, Sequence, Set
@@ -29,11 +30,29 @@ from . import utils, printers
 DIFF_PRINT_MODE = Literal["none", "tree", "tree_dim", "tree_skip"]
 
 
+def _read_config_file(path: Path) -> Any:
+    """What a config file holds, which for an empty one is no settings at all: `{}`.
+
+    A file that cannot be opened is an `OSError`, for the caller. A file that the loader
+    cannot make a value of, whatever stops it, ends the program with one message: the path,
+    and what the loader said, which of a syntax error is the line and the column.
+    """
+    try:
+        with open(path, "r") as f:
+            content = YAML().load(f)
+    except OSError:
+        raise
+    except Exception as e:
+        sys.exit(f"Cannot read the config file {path}:\n{type(e).__name__}: {e}")
+    return {} if content is None else content
+
+
 class ConfigBase(pydantic.BaseModel, Mapping, ABC):
     model_config = pydantic.ConfigDict(
         extra="forbid",
         protected_namespaces=("model_", "expedantic_"),
         validate_default=True,  # a default is held to its annotation like any other value
+        ser_json_inf_nan="constants",  # `inf` and `nan` are written as they are, not as `null`
     )
 
     _mutually_exclusive_sets: list[set[str]] = []
@@ -66,7 +85,8 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         Returns:
         dict[str, Any]: A flattened dictionary where keys are paths to the original nested values,
         joined by the specified separator. Each key corresponds to a value from the original
-        configuration.
+        configuration. A mapping that is empty has no values below it, and is kept as one
+        itself, as an empty list is: no field goes missing.
 
         Example:
         Given a configuration object structured as `{'outer': {'inner': 'value'}}` and using the
@@ -132,13 +152,16 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
             An instance of ruamel.yaml.YAML (or a subclass) to use as the writer.
             The above options will be set on it, if given.
         json_kwargs : Any
-            Keyword arguments to pass `model.json()`.
+            Keyword arguments to pass `model.model_dump_json()`. `round_trip` is True unless
+            it is given: the file holds what `load_from_yaml` takes, which a computed field
+            is not.
 
         Notes
         -----
         This currently uses JSON dumping as an intermediary.
         This means that you can use `json_encoders` in your model.
         """
+        json_kwargs.setdefault("round_trip", True)
         pydantic_yaml.to_yaml_file(
             file,
             self,
@@ -166,9 +189,11 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         diff_print_mode: DIFF_PRINT_MODE = "tree",
         print_config: bool = True,
     ):
-        path = Path(path)
+        # the path is resolved, as it always was here: an `!include` is looked up next to
+        # the file itself, also when the path is a link to it
+        content = _read_config_file(Path(path).resolve())
         try:
-            instance = pydantic_yaml.parse_yaml_file_as(cls, path)
+            instance = cls.model_validate(content)
         except pydantic.ValidationError as e:
             printers.print_validation_errors(cls, e)
             exit(1)
@@ -298,9 +323,17 @@ class ConfigBase(pydantic.BaseModel, Mapping, ABC):
         del parsed_dict["help"]
 
         if require_default_file:
-            with open(parsed_dict["_config_file_path"], "r") as f:
-                file_dict = YAML().load(f) or {}  # empty / comments-only file = no overrides
-            del parsed_dict["_config_file_path"]
+            path = parsed_dict.pop("_config_file_path")
+            try:
+                file_dict = _read_config_file(path)
+            except OSError as e:
+                parser.error(f"cannot read the config file: {e}")
+            if not isinstance(file_dict, dict):
+                # the options are merged into the file key by key
+                sys.exit(
+                    f"The top level of the config file {path} has to be a mapping: "
+                    f"it is of type {type(file_dict).__name__}."
+                )
         else:
             file_dict = {}
 

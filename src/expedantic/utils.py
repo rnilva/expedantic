@@ -105,7 +105,7 @@ def flatten_dict(d: dict[str, Any], parent_key="", sep=".") -> dict[str, Any]:
     for k, v in d.items():
         # keys can be of any type
         new_key = f"{parent_key}{sep}{k}" if parent_key else str(k)
-        if isinstance(v, dict):
+        if isinstance(v, dict) and v:  # an empty mapping has nothing below it: it is the value
             items.extend(flatten_dict(v, parent_key=new_key, sep=sep).items())
         else:
             items.append((new_key, v))
@@ -330,7 +330,8 @@ class ArgumentParser(argparse.ArgumentParser):
 
         # Make it accept any argument, once: an option may be typed again, and the last one wins
         for arg in dict.fromkeys(processed_unknown):
-            if arg.startswith("--"):
+            # dashes alone name no option: `--` is argparse's own end of the options
+            if arg.startswith("--") and arg.lstrip("-"):
                 name = arg[2:]  # strip off the --
                 unknown_parser.add_argument(
                     f"--{name}", type=str, nargs="?", const=True

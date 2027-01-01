@@ -179,6 +179,12 @@ Find some examples [here](./examples/).
     extra: True
     ```
 
+- Saving for loading. A computed field is left out of the file that `save_as_yaml` writes,
+    since a config cannot be given one (`round_trip=False` writes it), and `inf` and `nan` are
+    written as `.inf` and `.nan`, so that `load_from_yaml` takes the file back. For the same
+    reason `model_dump_json()` writes them as `Infinity` and `NaN`, as Python's own `json`
+    does, where pydantic alone writes `null`.
+
 - Mutually exclusive configuration groups:
 
     ```python

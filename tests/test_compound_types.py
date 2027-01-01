@@ -51,6 +51,14 @@ class TestCompoundTypes(unittest.TestCase):
         self.assertEqual(flat["typed_dictionary.1"], "Maria")
         self.assertEqual(flat["dictionary.a.2"], 3)
 
+    def test_flatten_keeps_a_mapping_that_is_empty(self):
+        flat = Config(dictionary={"a": {}, "b": {"c": {}}}).flatten()
+        self.assertEqual(flat["typed_dictionary"], {})  # as `untyped_list` is kept
+        self.assertEqual(flat["untyped_list"], [])
+        self.assertEqual((flat["dictionary.a"], flat["dictionary.b.c"]), ({}, {}))
+        # no field goes missing
+        self.assertEqual({key.split(".")[0] for key in flat}, set(Config.model_fields))
+
     def test_untyped_list(self):
         config = parse_yaml_raw_as(Config, "untyped_list: [1, 'Maria', 3.5, [1, 2]]")
         self.assertEqual(config.untyped_list, [1, "Maria", 3.5, [1, 2]])
