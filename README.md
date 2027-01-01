@@ -186,6 +186,11 @@ Find some examples [here](./examples/).
     extra: True
     ```
 
+- Config files are data. The loader builds the standard YAML types (timestamps, `!!set`,
+    `!!binary`, merge keys), and a tag cannot name something in Python to be built or
+    called: a value tagged `!!python/tuple` or `!!python/object/apply:os.system` is an error,
+    as a value with any tag that the loader does not know is.
+
 - Saving for loading. A computed field is left out of the file that `save_as_yaml` writes,
     since a config cannot be given one (`round_trip=False` writes it), and `inf` and `nan` are
     written as `.inf` and `.nan`, so that `load_from_yaml` takes the file back. For the same
